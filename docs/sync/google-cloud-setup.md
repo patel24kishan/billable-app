@@ -53,3 +53,12 @@ Then tell Claude it's in place. The step-1 spike checks that the desktop and web
 
 ## Removing access later
 You can revoke Billable's access any time at https://myaccount.google.com/permissions. The hidden app folder and its data stay in your Drive until you delete them. To delete them, go to **Drive → Settings → Manage apps → Billable → Delete hidden app data**.
+
+## Web build config
+The web build reads its OAuth client id from Vite env. Create `.env.local` in the billable-web folder (git-ignored):
+
+```
+VITE_GOOGLE_WEB_CLIENT_ID=yyyyyyyy.apps.googleusercontent.com
+```
+
+Restart `npm run dev` or rebuild afterwards. Without it, Google sync shows as "not configured" and the app works locally only, as before.
