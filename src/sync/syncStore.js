@@ -40,8 +40,20 @@
 //                recorded (so a put OLDER than the delete can never resurrect it)
 //   op loses:    nothing changes
 //
-// Local writes with sync ENABLED: hlc = receive(current) if the doc has a
-// current clock, else tick(), so a local write always beats what it overwrote.
+// Local writes with sync ENABLED (protocol-v1.md 6.1, the local-write clock
+// rule): a local write MUST get an hlc strictly greater than the doc's current
+// clock, so a local write always beats what it overwrote:
+//   h = receive(current) if the doc has a current clock, else tick()
+//   if current and h <= current:  h = successorHlc(current, me)
+//        (same wall, counter + 1, this deviceId; counter 999999 rolls the wall)
+// h <= current only happens when current is more than 24 h ahead of this
+// device's wall clock (receive() then clips to tick()). The successor is used
+// for THIS write only: the device clock keeps the value receive()/tick() gave
+// (it is never moved to the far-future wall), so the skew protection stays.
+// Persisted, the successor exists only as that doc's _hlc / tombstone hlc and
+// in its outbox op; ensureClock() ignores own clocks more than 24 h ahead
+// when it rebuilds the clock after a restart (see there), so a restart does
+// not adopt the far-future wall either.
 // The doc gets `_hlc` and `schemaVersion`; a put clears the doc's tombstone, a
 // delete records one; the op is appended to the outbox.
 //
@@ -50,12 +62,13 @@
 // changes at all. For a doc that was synced before (has `_hlc`), the `_hlc` is
 // dropped (so a later bootstrapOutbox() gives the offline edit a fresh clock)
 // and a delete still records a tombstone (so the delete is re-published by
-// bootstrapOutbox()). No outbox entries are ever written while disabled.
+// bootstrapOutbox()), with its hlc from the same local-write clock rule.
+// No outbox entries are ever written while disabled.
 // ---------------------------------------------------------------------------
 
 import { STORE_INTERNALS } from '../lib/store/localStore.js';
 import { SCHEMA_VERSION, DOCS, SYNC_COLLECTIONS, isSyncedPath, syncedCollections } from '../lib/schema.js';
-import { createHlc, compareHlc, maxHlc, isHlc, parseHlc } from './hlc.js';
+import { createHlc, compareHlc, maxHlc, isHlc, parseHlc, successorHlc, MAX_FUTURE_MS } from './hlc.js';
 import { randomHex as defaultRandomHex, newDeviceId, normalizeDeviceName } from './device.js';
 
 const OUTBOX = SYNC_COLLECTIONS.outbox;
@@ -111,7 +124,8 @@ export function createSyncStore(inner, options = {}) {
 
   let enabled = !!(ix.peek(SYNC_C, SYNC_ID) || {}).enabled;
   let clock = null;
-  let seq = ix.list(OUTBOX).reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+  const maxOutboxSeq = () => ix.list(OUTBOX).reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+  let seq = maxOutboxSeq();
 
   function device() {
     return ix.peek(DEVICE_C, DEVICE_ID);
@@ -125,6 +139,13 @@ export function createSyncStore(inner, options = {}) {
 
   // Every clock value stored on this device: the clock restarts at or above
   // its own last value, then receives the highest one (with the future clip).
+  // Own values more than MAX_FUTURE_MS ahead of the wall clock are NOT used as
+  // the restart value: they can only be successors issued by the local-write
+  // rule for a far-future doc (a value this clock issued itself is at most
+  // 24 h ahead of the wall clock it saw), so the restarted clock does not jump
+  // to the far-future wall. (Only if the wall clock went back by more than
+  // 24 h could a genuine own value be skipped; local writes still beat their
+  // doc's clock by the successor rule in that case.)
   function knownClocks() {
     const out = [];
     syncedCollections().forEach((c) => ix.list(c).forEach((r) => { if (r.data && r.data._hlc) out.push(r.data._hlc); }));
@@ -135,16 +156,28 @@ export function createSyncStore(inner, options = {}) {
     return out.filter(isHlc);
   }
 
-  function ensureClock() {
+  // carried: the previous clock's value when the clock is rebuilt after
+  // reloadFromDisk() (same device), so it never goes back within a session.
+  function ensureClock(carried) {
     if (clock) return clock;
     const d = device();
     if (!d) return null;
     const all = knownClocks();
-    const own = all.filter((h) => parseHlc(h).deviceId === d.deviceId).reduce((m, h) => maxHlc(m, h), '');
+    const pt = Math.floor(Number(nowMs()));
+    const limit = (Number.isFinite(pt) && pt > 0 ? pt : 0) + MAX_FUTURE_MS;
+    let own = all.filter((h) => { const p = parseHlc(h); return p.deviceId === d.deviceId && p.wall <= limit; }).reduce((m, h) => maxHlc(m, h), '');
+    if (carried && parseHlc(carried) && parseHlc(carried).deviceId === d.deviceId) own = maxHlc(own, carried);
     clock = createHlc({ deviceId: d.deviceId, now: nowMs, last: own || undefined });
     const top = all.reduce((m, h) => maxHlc(m, h), '');
     if (top && compareHlc(top, own) > 0) clock.receive(top);
     return clock;
+  }
+
+  // The local-write clock rule (header; protocol-v1.md 6.1): strictly above
+  // `current` (the doc's max(_hlc, tombstone.hlc), '' when none).
+  function localWriteHlc(current) {
+    const h = current ? clock.receive(current) : clock.tick();
+    return current && compareHlc(h, current) <= 0 ? successorHlc(current, clock.deviceId) : h;
   }
 
   function nextOutboxId() {
@@ -176,14 +209,14 @@ export function createSyncStore(inner, options = {}) {
         return { data: copy, extra: [] };
       }
       if (prev && prev._hlc && ensureClock()) {
-        const hlc = clock.receive(maxHlc(prev._hlc, tomb && tomb.hlc));
+        const hlc = localWriteHlc(maxHlc(prev._hlc, tomb && tomb.hlc));
         return { data: null, extra: [{ collection: TOMBS, id: key, data: { collection, id, hlc } }] };
       }
       return { data, extra: [] };
     }
 
     const current = maxHlc(prev && prev._hlc, tomb && tomb.hlc);
-    const hlc = current ? clock.receive(current) : clock.tick();
+    const hlc = localWriteHlc(current);
     const extra = [];
     let out = null;
     if (data !== null) {
@@ -363,6 +396,56 @@ export function createSyncStore(inner, options = {}) {
     /** This device's current clock value without advancing it ('' before an identity exists). */
     currentHlc() {
       return ensureClock() ? clock.peek() : '';
+    },
+
+    /**
+     * A local doc ('local/syncEngine', ...) exactly as persisted in IndexedDB
+     * now, which another tab may have written since this store loaded.
+     * Resolves the data or null. (Additive, sync feature 8 fix.)
+     */
+    readPersisted(path) {
+      const i = path.lastIndexOf('/');
+      return ix.readPersisted(path.slice(0, i), path.slice(i + 1)).then((d) => (d === undefined ? null : d));
+    },
+
+    /**
+     * Reloads this store's in-memory copy of everything from IndexedDB (the
+     * docs, tombstones, outbox, device identity and sync flag another tab may
+     * have written), notifying listeners of changed collections. The clock is
+     * rebuilt from the reloaded clocks (4.4) and never goes below its value
+     * before the reload. Used by the engine at the start of a sync cycle when
+     * another engine instance (another tab) ran since.
+     *
+     * Outbox ops of this instance that are no longer in IndexedDB (another
+     * tab acked them after pushing them, or wrote its own op under the same
+     * outbox id) are kept, re-written under a new id, when the doc (or its
+     * tombstone) in IndexedDB still carries the op's hlc, i.e. the write is
+     * still the current version of that doc: pushing an op twice is harmless
+     * (at-least-once), losing it is not. An op whose doc changed since (a
+     * later write has its own op) or was wiped (Replace) is dropped.
+     * Resolves the changed collections. (Additive, sync feature 8 fix.)
+     */
+    reloadFromDisk() {
+      const before = ix.list(OUTBOX).map((r) => r.data.op);
+      return ix.reloadAll().then(() => {
+        enabled = !!(ix.peek(SYNC_C, SYNC_ID) || {}).enabled;
+        seq = Math.max(seq, maxOutboxSeq());
+        const carried = clock ? clock.peek() : '';
+        clock = null;
+        ensureClock(carried);
+        const onDisk = new Set(ix.list(OUTBOX).map((r) => r.data.op.opId));
+        const keep = before.filter((op) => {
+          if (onDisk.has(op.opId)) return false;
+          if (op.kind === 'delete') {
+            const t = ix.peek(TOMBS, tombstoneKey(op.collection, op.id));
+            return !!t && t.hlc === op.hlc && !ix.peek(op.collection, op.id);
+          }
+          const d = ix.peek(op.collection, op.id);
+          return !!d && d._hlc === op.hlc;
+        });
+        if (!keep.length) return;
+        return ix.commit(keep.map((op) => outboxWrite(op)));
+      });
     }
   };
 

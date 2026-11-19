@@ -30,6 +30,13 @@
 //
 // Counter overflow: if the counter would exceed 999999 within one
 // millisecond, the wall part is advanced by 1 ms and the counter resets to 0.
+//
+// Successor (local writes only, see syncStore.js / protocol-v1.md 6.1): the
+// smallest clock of a given device that is strictly greater than a given
+// clock `h` with the same wall: (h.wall, h.counter + 1, deviceId), with the
+// same counter overflow (counter 999999 -> wall + 1, counter 0). Because the
+// deviceId may sort lower than h's, "same counter" would not be enough; the
+// counter + 1 makes it greater whatever the deviceIds are.
 
 export const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
 const MAX_COUNTER = 999999;
@@ -66,6 +73,20 @@ export function compareHlc(a, b) {
 /** The larger of two HLC strings (missing values lose). */
 export function maxHlc(a, b) {
   return compareHlc(a, b) >= 0 ? (a || b || '') : b;
+}
+
+/**
+ * The successor of clock `h` for device `deviceId`: same wall, counter + 1
+ * (counter 999999 rolls over to wall + 1, counter 0). Always > h. Pure: it
+ * does not touch any clock state. Throws when `h` is not a clock.
+ */
+export function successorHlc(h, deviceId) {
+  const p = parseHlc(h);
+  if (!p) throw new Error('successorHlc: not a clock: ' + h);
+  let wall = p.wall;
+  let counter = p.counter + 1;
+  if (counter > MAX_COUNTER) { wall += 1; counter = 0; }
+  return encodeHlc(wall, counter, deviceId);
 }
 
 /**

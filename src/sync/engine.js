@@ -136,6 +136,23 @@
 //   (only 'auth' errors stop the loop). A snapshot larger than the limit is
 //   not written (compaction is skipped and logged; batches stay readable).
 //
+// ONE ENGINE PER STORE (protocol-v1.md 17.2 -> normative 9.5): a client MUST
+//   serialise sync cycles per local store. Every cycle (pull, push with its
+//   seq reservation, maintenance/compaction) and compactNow() runs inside
+//   lock(SYNC_LOCK_NAME, fn), an injectable exclusive lock: default = run fn
+//   directly (desktop: one renderer; tests); the web runtime passes a
+//   cross-tab lock (tabLock.js: Web Locks API, else a localStorage lease).
+//   Inside the lock, before anything else, the cycle re-reads the persisted
+//   bookkeeping (local/syncEngine) from IndexedDB. Every save stamps it with
+//   writer = { owner: <random id of this engine instance>, n: <save count> }.
+//   If the persisted writer is not the one this instance's in-memory copy
+//   holds, another engine (another tab) ran since: the whole store is
+//   reloaded from IndexedDB (control.reloadFromDisk(): docs, tombstones,
+//   outbox, clock) and the bookkeeping is taken from disk, so nextSeq, the
+//   page token and the read cursors are never stale AND always describe data
+//   that is in this tab's copy (a snapshot's covers can only claim batches
+//   whose ops it contains).
+//
 // ERRORS: 'auth' -> status 'error' (lastError.code 'auth'), no automatic retry
 //   until syncNow/connect succeeds; 'offline' -> status 'offline'; everything
 //   else (429, 403, 5xx, unknown) -> status 'backoff'. Offline and backoff
@@ -151,6 +168,7 @@ import {
 } from './layout.js';
 import { classifyError, assertTransport, createDriveError } from './transport.js';
 import { findDuplicateInvoiceNumbers } from './duplicates.js';
+import { randomHex } from './device.js';
 import {
   BLOB_PREFIX, blobName, parseBlobName, toWireOps, opReceiptRefs, opRefs, receiptRefOf, invoiceReceiptRefs,
   verifyBlobFile, getBlobCache, sha256Hex, utf8Length
@@ -159,6 +177,13 @@ import {
 export { findDuplicateInvoiceNumbers };
 
 export const ENGINE_STATE_PATH = 'local/syncEngine';
+/** Name of the exclusive lock every sync cycle holds (one engine per store). */
+export const SYNC_LOCK_NAME = 'billable-sync';
+
+/** The default lock: no cross-instance exclusion (one engine per store by construction). */
+export function runUnlocked(name, fn) {
+  return Promise.resolve().then(fn);
+}
 
 const DAY = 24 * 60 * 60 * 1000;
 export const DEFAULT_INTERVALS = Object.freeze({
@@ -198,7 +223,11 @@ function freshCursors() {
 }
 
 function freshState() {
-  return Object.assign({ v: 1, nextSeq: 1, deviceFileId: null, lastDeviceFileAt: 0, lastCompactCheckAt: 0, pruneCandidate: null, replacePending: false, rejectedOps: [] }, freshCursors());
+  return Object.assign({ v: 1, nextSeq: 1, deviceFileId: null, lastDeviceFileAt: 0, lastCompactCheckAt: 0, pruneCandidate: null, replacePending: false, rejectedOps: [], writer: null }, freshCursors());
+}
+
+function sameWriter(a, b) {
+  return (a ? a.owner + '#' + a.n : '') === (b ? b.owner + '#' + b.n : '');
 }
 
 function clone(v) {
@@ -217,6 +246,9 @@ function clone(v) {
  *   random     () => [0,1) for backoff jitter
  *   blobCache  the local receipt blob cache (default getBlobCache(store))
  *   hash       (string) => Promise<hex sha256> (default Web Crypto sha256Hex)
+ *   lock       (name, fn) => Promise of fn's result: an exclusive lock held for
+ *              every sync cycle (see ONE ENGINE PER STORE). Default runUnlocked.
+ *   instanceId this engine instance's id in `writer` (default 8 random hex chars)
  */
 export function createSyncEngine(opts = {}) {
   const store = opts.store;
@@ -232,6 +264,9 @@ export function createSyncEngine(opts = {}) {
   const iv = Object.assign({}, DEFAULT_INTERVALS, opts.intervals || {});
   const blobCache = opts.blobCache || getBlobCache(store);
   const hash = opts.hash || sha256Hex;
+  const lock = opts.lock || runUnlocked;
+  const owner = opts.instanceId || randomHex(8);
+  let saves = 0;
 
   let st = null; // engine bookkeeping, loaded lazily
   let started = false;
@@ -263,7 +298,24 @@ export function createSyncEngine(opts = {}) {
 
   function saveState() {
     if (!st) return Promise.resolve();
+    saves += 1;
+    st.writer = { owner, n: saves };
     return store.doc(ENGINE_STATE_PATH).set(clone(st));
+  }
+
+  // Inside the lock, first thing of every cycle (see ONE ENGINE PER STORE).
+  async function refreshState() {
+    if (typeof control.readPersisted !== 'function') return loadState();
+    const disk = await control.readPersisted(ENGINE_STATE_PATH);
+    const mem = await store.doc(ENGINE_STATE_PATH).get();
+    const memWriter = mem.exists ? (mem.data() || {}).writer : null;
+    const diskWriter = disk ? disk.writer : null;
+    if (!sameWriter(diskWriter, memWriter)) {
+      log('info', 'another sync engine ran on this store; reloading local data');
+      await control.reloadFromDisk();
+      st = null;
+    }
+    return loadState();
   }
 
   async function selfId() {
@@ -930,7 +982,7 @@ export function createSyncEngine(opts = {}) {
   }
 
   async function execute(kinds) {
-    await loadState();
+    await refreshState();
     if (kinds.has('disconnect')) return doDisconnect();
     if (kinds.has('device')) { st.lastDeviceFileAt = 0; kinds.add('sync'); } // announceDevice (feature 7)
     if (kinds.has('merge')) await prepareMerge();
@@ -998,7 +1050,7 @@ export function createSyncEngine(opts = {}) {
     const q = { kinds: new Set([kind]) };
     q.promise = chain.then(() => {
       queued = null;
-      return execute(q.kinds);
+      return lock(SYNC_LOCK_NAME, () => execute(q.kinds));
     }).catch((e) => {
       // execute handles sync errors itself; this is a local storage failure.
       log('error', 'sync cycle failed', e);
@@ -1105,14 +1157,14 @@ export function createSyncEngine(opts = {}) {
     },
     /** Writes a snapshot now (when connected) and cleans up; for tests and tools. */
     compactNow() {
-      const p = chain.then(async () => {
-        await loadState();
+      const p = chain.then(() => lock(SYNC_LOCK_NAME, async () => {
+        await refreshState();
         if (!control.isSyncEnabled()) return false;
         blobKnown = null;
         await compact(await selfId(), true);
         await saveState();
         return true;
-      });
+      }));
       chain = p.catch(() => {});
       return p;
     },

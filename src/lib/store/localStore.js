@@ -28,6 +28,15 @@ function openIdb() {
   });
 }
 
+function idbGet(idb, path) {
+  return new Promise((resolve, reject) => {
+    const tx = idb.transaction(STORE, 'readonly');
+    const req = tx.objectStore(STORE).get(path);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 function idbGetAll(idb) {
   return new Promise((resolve, reject) => {
     const tx = idb.transaction(STORE, 'readonly');
@@ -54,7 +63,7 @@ function idbCommit(idb, writes) {
   });
 }
 
-/** Symbol key of the store's internal seam ({ setWriteHook, peek, list, commit }); used only by src/sync. */
+/** Symbol key of the store's internal seam ({ setWriteHook, peek, list, commit, readPersisted, reloadAll }); used only by src/sync. */
 export const STORE_INTERNALS = Symbol('billable.store.internals');
 
 function uid() {
@@ -103,13 +112,18 @@ export async function createLocalStore(options = {}) {
   // In-memory mirror: { [collectionPath]: { [id]: data } } — kept in sync with
   // IndexedDB on every write so reads and onSnapshot listeners stay instant.
   const store = {};
-  records.forEach((rec) => {
-    const i = rec.path.lastIndexOf('/');
-    const cpath = rec.path.slice(0, i);
-    const id = rec.path.slice(i + 1);
-    store[cpath] = store[cpath] || {};
-    store[cpath][id] = rec.data;
-  });
+  function splitPath(path) {
+    const i = path.lastIndexOf('/');
+    return [path.slice(0, i), path.slice(i + 1)];
+  }
+  function fill(target, recs) {
+    recs.forEach((rec) => {
+      const [cpath, id] = splitPath(rec.path);
+      target[cpath] = target[cpath] || {};
+      target[cpath][id] = rec.data;
+    });
+  }
+  fill(store, records);
 
   const listeners = {};
   function notify(path) {
@@ -122,8 +136,10 @@ export async function createLocalStore(options = {}) {
    * order), IndexedDB in one transaction, then each touched collection is
    * notified once, in first-touched order.
    */
+  let reloadLog = null; // writes committed while reloadAll() reads IndexedDB
   function commit(writes) {
     const paths = [];
+    if (reloadLog) reloadLog.push(...writes);
     writes.forEach((w) => {
       store[w.collection] = store[w.collection] || {};
       if (w.data === null) delete store[w.collection][w.id];
@@ -270,6 +286,42 @@ export async function createLocalStore(options = {}) {
     value: {
       setWriteHook(fn) { writeHook = fn || null; },
       peek(collection, id) { return store[collection] ? store[collection][id] : undefined; },
+      /** The record as persisted in IndexedDB right now (another tab may have written it); the mirror is not changed. */
+      readPersisted(collection, id) {
+        return idbGet(idb, collection + '/' + id).then((rec) => (rec ? rec.data : undefined));
+      },
+      /**
+       * Replaces the whole in-memory mirror with what IndexedDB holds now
+       * (other tabs of the web app write the same database), keeping writes
+       * this store committed while the read was running. Every collection
+       * whose contents changed is notified. Resolves the list of changed
+       * collections. (Additive, sync feature 8 fix: one engine per store.)
+       */
+      reloadAll() {
+        const log = [];
+        reloadLog = log;
+        return idbGetAll(idb).then((recs) => {
+          if (reloadLog === log) reloadLog = null;
+          const fresh = {};
+          fill(fresh, recs);
+          log.forEach((w) => {
+            fresh[w.collection] = fresh[w.collection] || {};
+            if (w.data === null) delete fresh[w.collection][w.id];
+            else fresh[w.collection][w.id] = w.data;
+          });
+          const changed = [];
+          new Set(Object.keys(store).concat(Object.keys(fresh))).forEach((c) => {
+            const next = fresh[c] || {};
+            if (JSON.stringify(store[c] || {}) !== JSON.stringify(next)) changed.push(c);
+            store[c] = next;
+          });
+          changed.forEach(notify);
+          return changed;
+        }, (e) => {
+          if (reloadLog === log) reloadLog = null;
+          throw e;
+        });
+      },
       list(collection) {
         const c = store[collection] || {};
         return Object.keys(c).map((id) => ({ id, data: c[id] }));

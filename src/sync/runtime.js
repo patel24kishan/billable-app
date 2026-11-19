@@ -19,7 +19,12 @@
 //   - While running: document visibilitychange -> engine.setVisibility;
 //     window online/offline -> engine.syncNow().
 //   - Sign out = engine.disconnect() (sync off, data kept) + stop + account signOut.
+//   - One engine per store (protocol-v1.md 9.5): on the web every tab opens the
+//     same IndexedDB, so the engine gets a cross-tab lock (tabLock.js: Web
+//     Locks API, else a localStorage lease) and every sync cycle holds it.
+//     Desktop has one renderer per store: no lock (the engine default).
 import { createSyncEngine } from './engine.js';
+import { createTabLock } from './tabLock.js';
 import { getSyncControl } from './syncStore.js';
 import { getDesktopSync, createDesktopSyncTransport, createDesktopSyncAccount } from './desktopBridge.js';
 import { createDriveRestTransport } from './driveRest.js';
@@ -32,7 +37,8 @@ import { firstSyncAction } from '../ui/syncModel.js';
 let runtimeOptions = {};
 /**
  * Test / tool seam, read when the runtime is created: { env, intervals,
- * setTimer, clearTimer, now, createWebAuth, fetch, loadScript, log }.
+ * setTimer, clearTimer, now, createWebAuth, fetch, loadScript, log, lock }.
+ * lock: (name, fn) => Promise, replaces the web cross-tab lock.
  */
 export function setSyncRuntimeOptions(opts) { runtimeOptions = opts || {}; }
 
@@ -73,8 +79,9 @@ export function createSyncRuntime({ store, win = typeof window !== 'undefined' ?
     }
   }
 
+  const lock = o.lock || (platform === 'web' ? createTabLock({ win, log: o.log }).lock : undefined);
   const engine = transport && control ? createSyncEngine({
-    store, transport, platform,
+    store, transport, platform, lock,
     intervals: o.intervals, setTimer: o.setTimer, clearTimer: o.clearTimer, now: o.now, log: o.log
   }) : null;
   if (engine) setReceiptSource(engine.receiptSource());

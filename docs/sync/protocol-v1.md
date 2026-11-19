@@ -177,17 +177,20 @@ overflow():  if c > 999999: l = l + 1; c = 0
 peek(): encode(l, c, deviceId)     // no change
 ```
 - The clock never goes backwards. While the wall clock is behind `l`, only the counter grows.
-- **Future clip.** A remote wall more than 24 h ahead of `pt` is not adopted: `receive` behaves exactly like `tick`. Exactly 24 h ahead is still adopted. The remote op itself is still compared and applied by its full string (section 6.2). See section 17.1 for a consequence of this.
+- **Future clip.** A remote wall more than 24 h ahead of `pt` is not adopted: `receive` behaves exactly like `tick`. Exactly 24 h ahead is still adopted. The remote op itself is still compared and applied by its full string (section 6.2). A local write to a doc whose clock is that far ahead therefore cannot use the clock value alone; it takes the successor of the doc's clock (6.1).
+- **Successor.** `successor(h, deviceId)` = `encode(h.wall, h.counter + 1, deviceId)`, or `encode(h.wall + 1, 0, deviceId)` when `h.counter + 1 > 999999`. It is always greater than `h`, whatever the two deviceIds are. It is a pure function: it does not change any clock's `(l, c)`.
 - A clock created with a previous value `last` starts at `(last.wall, last.counter)`. A malformed `last` is ignored and the clock starts at `(0, 0)`.
 
 ### 4.4 Clock initialisation on a device
 The clock is not stored separately. Before its first use after start (the first local write, remote apply, bootstrap or `peek`), a client MUST build it like this, so it never repeats or goes below a value it has already stored:
 
 1. Collect every clock stored on the device: `_hlc` of every synced doc (including `settings/main`), the `hlc` of every tombstone, and the `hlc` of every outbox op. Ignore malformed values.
-2. `own` = the maximum of those whose deviceId is this device; create the clock with `last = own` (or none).
-3. `top` = the maximum of all of them. If `top > own`, call `receive(top)` once, at the current physical time.
+2. `own` = the maximum of those whose deviceId is this device **and whose wall is at most `pt + 86400000`**; create the clock with `last = own` (or none). An own clock more than 24 h ahead can only be a successor issued by the local-write rule (6.1) for a far-future doc, because the clock itself never adopts a wall more than 24 h ahead of the `pt` it saw. It is skipped so that a restart does not jump to the far-future wall. (Only if the wall clock went back by more than 24 h could a genuine own value be skipped; local writes still beat their doc's clock by 6.1 in that case.)
+3. `top` = the maximum of all of them. If `top > own`, call `receive(top)` once, at the current physical time (with the future clip).
 
-> Reference implementation: `src/sync/hlc.js` (`createHlc`, `encodeHlc`, `parseHlc`, `compareHlc`), `src/sync/syncStore.js` (`ensureClock`). Vectors: `hlc.json` (all), `merge.json` (`clock-restart-from-own-last-value`, `local-write-beats-remote-doc-ahead-in-time`).
+A client that rebuilds the clock while running (for example after reloading its local data, 9.5) MUST also include the clock's previous value in `own`, so the clock never goes back within a session.
+
+> Reference implementation: `src/sync/hlc.js` (`createHlc`, `encodeHlc`, `parseHlc`, `compareHlc`, `successorHlc`), `src/sync/syncStore.js` (`ensureClock`). Vectors: `hlc.json` (all), `merge.json` (`clock-restart-from-own-last-value`, `local-write-beats-remote-doc-ahead-in-time`, `future-clip-successor-not-adopted-on-restart`).
 
 ---
 
@@ -228,7 +231,14 @@ A received op is **well-formed** if and only if: it is a JSON object; `v === 1` 
 For every local write (put or delete) to a **synced** path:
 
 1. `current = max(doc._hlc, tombstone.hlc)` for that path (missing values sort lowest).
-2. `hlc = receive(current)` if `current` exists, else `tick()`. So a local write is always above the version it overwrote (but see 17.1).
+2. **Local-write clock rule.** A local write MUST get an `hlc` strictly greater than `current`:
+   ```
+   h = receive(current) if current exists, else tick()
+   if current exists and h <= current:
+       h = successor(current, this deviceId)    // 4.3: same wall, counter + 1, rolls over at 999999
+   hlc = h
+   ```
+   `h <= current` happens only when `current` is more than 24 h ahead of this device's physical clock (the future clip turns `receive` into `tick`). The successor is used for **this write only**. The device clock keeps the value that `receive`/`tick` just gave it and is never moved to the far-future wall, so the skew protection of 4.3 stays. What is persisted: the successor exists only as that doc's `_hlc` (or tombstone `hlc`) and in the write's outbox op. The clock state is not stored separately (4.4); it stays near this device's wall time, and 4.4 skips such own far-future values when it rebuilds the clock after a restart. The clock stays monotonic for this device: `(l, c)` only ever grows. Repeated writes to the same far-future doc take successive successors (counter 1, 2, 3, … at that wall), so each beats the one before. A write to another doc uses the normal clock. Remote ops are unaffected (6.2).
 3. Put: store the doc with `_hlc = hlc` and `schemaVersion = 1`, and remove the path's tombstone if there is one. Delete: remove the doc and record the tombstone `{ collection, id, hlc }`.
 4. Append the op (put with the full stored doc, or delete without data) to the outbox.
 
@@ -250,12 +260,12 @@ Because the winner per doc is the maximum `hlc` over all ops ever seen, the fina
 ### 6.3 Local writes while sync is disabled
 Sync is off by default. With sync disabled, a client MUST NOT write outbox entries. To keep a later bootstrap correct:
 - A put to a doc that has `_hlc` stores the given data **without** `_hlc`. A later bootstrap then gives the offline edit a fresh clock. Other fields, including `schemaVersion`, are kept as given. A put to a doc without `_hlc` is stored exactly as given.
-- A delete of a doc that has `_hlc` records a tombstone with `hlc = receive(max(doc._hlc, tombstone.hlc))`, so the delete is re-published later. A delete of a never-synced doc records nothing.
+- A delete of a doc that has `_hlc` records a tombstone whose `hlc` follows the local-write clock rule (6.1 step 2) with `current = max(doc._hlc, tombstone.hlc)`, so the delete is re-published later, above the version it removed. A delete of a never-synced doc records nothing.
 
 ### 6.4 Tombstones
 A tombstone is local data (`sync_tombstones/<collection>|<id>`), never synced as such. Deletes travel as delete ops, and snapshots carry them as delete ops. Tombstones are pruned only under the conditions in 11.4.
 
-> Reference implementation: `src/sync/syncStore.js` (write hook, `applyRemote`, `listTombstones`, `removeTombstones`). Vectors: `merge.json`.
+> Reference implementation: `src/sync/syncStore.js` (write hook, `localWriteHlc`, `applyRemote`, `listTombstones`, `removeTombstones`). Vectors: `merge.json`; for the local-write rule `local-write-beats-remote-doc-ahead-in-time`, `future-clip-local-write-beats-current`, `future-clip-successor-counter-overflow`, `future-clip-tombstone-ahead`, `future-clip-repeated-local-writes`, `future-clip-other-doc-uses-normal-clock` and `future-clip-disabled-delete-tombstone`.
 
 ---
 
@@ -375,7 +385,18 @@ If any op was rejected in a cycle, the cycle ends with status `error` and `lastE
 ### 9.4 When to push
 Local writes trigger a push after a debounce of 1.5 s, and at most 5 s after the first pending write. Every full sync cycle (pull, then push) also pushes. No push is scheduled while the status is `offline`, `backoff` or a stopping error.
 
-> Reference implementation: `src/sync/engine.js` (`push`, `planBatches`, `onOutboxChange`, header "PUSH" and "BATCH SIZE"). Vectors: `batches.json`.
+### 9.5 One sync engine per local store
+A client MUST serialise sync cycles per local store. At most one cycle (pull, push with its `nextSeq` reservation, maintenance and compaction, or a forced compaction) may run at a time for one local store, even when several instances of the app open the same store, for example several browser tabs of the web app sharing one IndexedDB. Otherwise two instances read the same `nextSeq`, two different batches get the same `(deviceId, seq)`, and a snapshot's `covers` can claim a batch whose ops it does not contain, so cleanup (11.3) deletes ops that exist nowhere else.
+
+1. Every cycle holds an exclusive lock named `billable-sync` for its whole duration.
+2. Inside the lock, before anything else, the cycle re-reads the engine state (10.1) **from persistent storage**, never from a copy cached by this instance. Every save of the engine state carries `writer = { owner, n }`: a random id of the engine instance and its save count. If the persisted `writer` differs from the one in this instance's copy, another instance has run since. The client MUST then reload all its local data from storage (docs, tombstones, outbox, and the clock per 4.4 with its previous value carried) and take the engine state from storage. `nextSeq`, the page token and the read cursors are then current, and they describe data this instance actually holds.
+3. Outbox ops of this instance that are no longer in storage after the reload (another instance pushed and acknowledged them, or stored its own op under the same outbox id) are written again under a new outbox id if the stored doc (or its tombstone) still carries the op's `hlc`. Pushing an op twice is harmless (9.1); losing it is not. Ops whose doc has changed since (a later write has its own op) or was wiped (12.2) are dropped.
+
+A client that runs only one instance per store (desktop with one renderer, mobile) meets rule 1 without a lock.
+
+**Web reference.** The engine takes the lock as an injectable `lock(name, fn)`; the default runs `fn` directly. The web runtime passes `navigator.locks.request('billable-sync', { mode: 'exclusive' }, fn)` (Web Locks API). Where that API is missing, it falls back to a lease in `localStorage`: key `billable-sync-lease:billable-sync` = `{ tab, until }`, valid 30 s, renewed every 10 s while held, removed when done, polled every 0.5 s while another tab holds it. The lease is best effort, because `localStorage` has no compare-and-set and a throttled background tab can miss a renewal. If neither is usable, cycles are not serialised (the behaviour before this rule).
+
+> Reference implementation: `src/sync/engine.js` (`push`, `planBatches`, `onOutboxChange`, `refreshState`, `SYNC_LOCK_NAME`, headers "PUSH", "BATCH SIZE" and "ONE ENGINE PER STORE"), `src/sync/syncStore.js` (`readPersisted`, `reloadFromDisk`), `src/lib/store/localStore.js` (`readPersisted`, `reloadAll`), `src/sync/tabLock.js`, `src/sync/runtime.js`. Vectors: `batches.json`. Tests: `tests/integration/sync8-tab-lock.test.js`.
 
 ---
 
@@ -392,6 +413,7 @@ Local writes trigger a push after a debounce of 1.5 s, and at most 5 s after the
 | `snapshotN`, `snapshotId`, `snapshotCovers` | The newest snapshot known. |
 | `others`, `gone` | Ids of snapshot/device/blob files seen, and recently removed ids (the last 1000). |
 | `replacePending`, `pruneCandidate`, `rejectedOps`, `deviceFileId`, timestamps | See sections 9, 11 and 12. |
+| `writer` | `{ owner, n }`: the engine instance that saved this state, and its save count (9.5). |
 
 ### 10.2 Which pull
 A pull is **full** if the connection is not initialised or there is no token, and **incremental** otherwise. If a Replace is pending (12.2), the pull is the Replace.
@@ -550,6 +572,7 @@ Two offline devices can issue the same invoice number. The protocol keeps **both
   - **Compatible changes** (new optional fields in docs, new optional fields in files) do NOT change `v`. Readers ignore unknown file fields and preserve unknown doc fields. Record shape changes use `schemaVersion` (3.2).
   - **Incompatible changes** (new op kinds, a different merge rule, a different clock) define protocol v2. A v2 client MUST write its files under **new name prefixes** that v1 ignores (for example `ops2-…`, `snapshot2-…`). It MUST NOT write `ops-*`, `snapshot-*` or `blob-*` files with `v !== 1`. While any device file shows a v1 client that has been active within 90 days, a v2 client MUST keep writing v1-compatible files as well (dual-write), so both generations converge. `device-<id>.json` gains a protocol field in v2 so clients can tell the generations apart.
 - `schemaVersion` and the protocol `v` are independent.
+- The local-write clock rule (6.1) and one engine per store (9.5) change only what a client does locally. They change no file, no op and not the merge rule, so they are part of v1. A client that predates them interoperates with one that follows them; it only keeps the defects they fix.
 
 > Reference implementation: `src/sync/layout.js` (`PROTOCOL_VERSION`, `isBatch`, `isSnapshot`), `src/sync/syncStore.js` (`isValidOp`). Vectors: `merge.json` (`malformed-remote-ops-ignored`), `layout.json` (`envelope-shape-checks`).
 
@@ -559,8 +582,8 @@ Two offline devices can issue the same invoice number. The protocol keeps **both
 
 These are known limits or disagreements in the reference implementation. A port MUST behave like the reference (the vectors pin it) until the issue is resolved and this document is updated.
 
-1. **Future clip versus local writes** (vector `merge.json` / `future-clip-local-write-known-issue`). A remote op more than 24 h in the future is applied by its full clock, but the local clock refuses to adopt it (4.3). A later local edit of that doc gets `receive(doc._hlc)`, which is clipped to `tick()`, so the edit gets a **lower** clock than the version it overwrites. The edit is stored locally but loses on every other device, and a re-delivery of the far-future op (at-least-once) overwrites it here too. The devices then disagree until wall time catches up. This contradicts "a local write always beats what it overwrote" (6.1). Possible fixes, which are a protocol decision: clamp remote clocks on apply, or let a local write take `max(receive(...), current + 1 counter)`.
-2. **One writer per device.** The engine assumes one running instance per device identity. Two browser tabs of the web app share one IndexedDB but keep separate in-memory state and engine bookkeeping, so they can reserve the same `seq`. The result is two batches with the same name, which readers tolerate by file id, but snapshot `covers` may then claim a batch it does not contain. The app has no cross-tab lock.
+1. **Future clip versus local writes: resolved.** A local edit of a doc whose clock was more than 24 h in the future used to get a lower clock than that doc, so it lost everywhere. This is now normative: the local-write clock rule (6.1 step 2) and the restart rule (4.4 step 2). Vectors: `merge.json` `future-clip-*`. The former `future-clip-local-write-known-issue` is now `future-clip-local-write-beats-current`.
+2. **One writer per device: resolved.** Two browser tabs used to be able to reserve the same batch `seq`. This is now normative: "a client MUST serialise sync cycles per local store" (9.5). Two limits remain for several tabs of one store. Between sync cycles each tab works on its own in-memory copy, so a tab sees another tab's local edits only after its next cycle reloads, or after a page reload. And both tabs share one deviceId with separate clock instances, so two edits of the same doc made in two tabs in the same millisecond could get equal clock strings (6.2 then keeps whichever a device saw first). Both would need a store shared across tabs.
 3. **Tombstone pruning and long-silent devices** (11.4). A device silent for more than 90 days that comes back with old unpushed ops can revive a doc whose tombstone was pruned everywhere.
 4. **Wall overflow.** At the 13-digit maximum (year 2286), a counter overflow would produce a 14-digit wall and break string ordering. This is not handled.
 
@@ -573,7 +596,7 @@ These are known limits or disagreements in the reference implementation. A port 
 | File | Covers |
 |---|---|
 | `hlc.json` | Section 4: encode, parse, compare, tick, receive, overflow, future clip, malformed input |
-| `merge.json` | Sections 3, 5, 6, 12: capture, LWW, ties, idempotency, tombstones, local-only paths, settings, disabled sync, bootstrap, clock initialisation |
+| `merge.json` | Sections 3, 4.4, 5, 6, 12: capture, the local-write clock rule (future clip and successor), LWW, ties, idempotency, tombstones, local-only paths, settings, disabled sync, bootstrap, clock initialisation |
 | `wire.json` | Section 7: SHA-256 of data URLs, wire substitution for expenses and invoices, blob file format and verification |
 | `layout.json` | Sections 8, 11, 13: file names, classification order, covers, backoff, envelope checks |
 | `batches.json` | Sections 7, 9: batch splitting under a byte limit, `op_too_large`, `blob_too_large`, wire form in batches |

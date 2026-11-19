@@ -2047,8 +2047,8 @@
       }
     },
     {
-      "name": "future-clip-local-write-known-issue",
-      "description": "KNOWN ISSUE (protocol-v1.md section 17.1): a remote op more than 24 h in the future is applied by its full hlc, but the clock refuses to adopt it. A later local edit of that doc therefore gets a LOWER hlc than the doc it overwrote; the edit loses on every other device, and a re-delivery of the far-future op overwrites it here too. This vector pins the current reference behaviour.",
+      "name": "future-clip-local-write-beats-current",
+      "description": "Local-write clock rule (protocol-v1.md 6.1): a remote op more than 24 h in the future is applied by its full hlc and the clock refuses to adopt it (future clip). A later local edit of that doc gets receive(current) = tick(), which is <= current, so the write takes the successor of current instead: same wall, counter + 1, this deviceId. The edit beats the far-future version everywhere, and a re-delivery of the far-future op loses. The device clock keeps the tick() value (it is not moved to the far-future wall).",
       "initial": {
         "deviceId": "aaaaaaaaaaaaaaaa",
         "syncEnabled": true,
@@ -2069,8 +2069,8 @@
             "kind": "put",
             "data": {
               "name": "Far future",
-              "createdAt": "2025-11-19T11:00:00.000Z",
-              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "createdAt": "2025-11-19T10:00:00.000Z",
+              "updatedAt": "2025-11-19T10:00:00.000Z",
               "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
               "schemaVersion": 1
             }
@@ -2094,9 +2094,13 @@
             "name": "Local edit",
             "createdAt": "2025-11-19T11:00:01.000Z",
             "updatedAt": "2025-11-19T11:00:01.000Z",
-            "_hlc": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+            "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
             "schemaVersion": 1
           }
+        },
+        {
+          "do": "checkClock",
+          "expect": "1763550001000-000000-aaaaaaaaaaaaaaaa"
         },
         {
           "do": "applyRemote",
@@ -2111,22 +2115,22 @@
             "kind": "put",
             "data": {
               "name": "Far future",
-              "createdAt": "2025-11-19T11:00:00.000Z",
-              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "createdAt": "2025-11-19T10:00:00.000Z",
+              "updatedAt": "2025-11-19T10:00:00.000Z",
               "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
               "schemaVersion": 1
             }
           },
-          "expect": true
+          "expect": false
         }
       ],
       "expect": {
         "docs": {
           "clients/c1": {
-            "name": "Far future",
-            "createdAt": "2025-11-19T11:00:00.000Z",
-            "updatedAt": "2025-11-19T11:00:00.000Z",
-            "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "name": "Local edit",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
             "schemaVersion": 1
           }
         },
@@ -2136,7 +2140,7 @@
             "v": 1,
             "opId": "*",
             "deviceId": "aaaaaaaaaaaaaaaa",
-            "hlc": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
             "collection": "clients",
             "id": "c1",
             "kind": "put",
@@ -2144,12 +2148,599 @@
               "name": "Local edit",
               "createdAt": "2025-11-19T11:00:01.000Z",
               "updatedAt": "2025-11-19T11:00:01.000Z",
-              "_hlc": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+              "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
               "schemaVersion": 1
             }
           }
         ],
         "clock": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "future-clip-successor-counter-overflow",
+      "description": "The successor of a far-future clock whose counter is 999999 rolls the wall over by 1 ms with counter 0 (the same overflow as tick/receive): <F>-999999-b becomes <F+1>-000000-a.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763722800000-999999-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763722800000-999999-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Far future",
+              "createdAt": "2025-11-19T10:00:00.000Z",
+              "updatedAt": "2025-11-19T10:00:00.000Z",
+              "_hlc": "1763722800000-999999-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Local edit",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        },
+        {
+          "do": "checkClock",
+          "expect": "1763550001000-000000-aaaaaaaaaaaaaaaa"
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Local edit",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763722800001-000000-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800001-000000-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Local edit",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763722800001-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550001000-000000-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "future-clip-tombstone-ahead",
+      "description": "current = max(doc._hlc, tombstone.hlc): a far-future remote delete leaves a far-future tombstone. A local put that re-creates the doc takes the successor of the tombstone's hlc (and removes the tombstone); a local delete after it takes the successor of that put's hlc. A re-delivered far-future put then loses.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c1": {
+            "name": "Old",
+            "createdAt": "2025-11-19T10:00:00.000Z",
+            "updatedAt": "2025-11-19T10:00:00.000Z",
+            "_hlc": "1763549000000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763722800000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "delete"
+          },
+          "expect": true
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Back",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        },
+        {
+          "do": "checkDoc",
+          "path": "clients/c1",
+          "expect": {
+            "name": "Back",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        {
+          "do": "localDelete",
+          "at": 1763550002000,
+          "path": "clients/c1"
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550002000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763722800000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Far future",
+              "createdAt": "2025-11-19T10:00:00.000Z",
+              "updatedAt": "2025-11-19T10:00:00.000Z",
+              "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763722800000-000002-aaaaaaaaaaaaaaaa"
+          }
+        ],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Back",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000002-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "delete"
+          }
+        ],
+        "clock": "1763550002000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "future-clip-repeated-local-writes",
+      "description": "Repeated local writes to the same far-future doc each take the successor of the previous one (counter 1, 2, 3 at the far-future wall), so each beats the one before; the device clock only ticks normally.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763722800000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Far future",
+              "createdAt": "2025-11-19T10:00:00.000Z",
+              "updatedAt": "2025-11-19T10:00:00.000Z",
+              "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Edit 1",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        },
+        {
+          "do": "checkClock",
+          "expect": "1763550001000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "localSet",
+          "at": 1763550002000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Edit 2",
+            "createdAt": "2025-11-19T11:00:02.000Z",
+            "updatedAt": "2025-11-19T11:00:02.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550002000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Edit 3",
+            "createdAt": "2025-11-19T11:00:02.000Z",
+            "updatedAt": "2025-11-19T11:00:02.000Z"
+          }
+        },
+        {
+          "do": "checkClock",
+          "expect": "1763550002000-000001-aaaaaaaaaaaaaaaa"
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Edit 3",
+            "createdAt": "2025-11-19T11:00:02.000Z",
+            "updatedAt": "2025-11-19T11:00:02.000Z",
+            "_hlc": "1763722800000-000003-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Edit 1",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000002-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Edit 2",
+              "createdAt": "2025-11-19T11:00:02.000Z",
+              "updatedAt": "2025-11-19T11:00:02.000Z",
+              "_hlc": "1763722800000-000002-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000003-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Edit 3",
+              "createdAt": "2025-11-19T11:00:02.000Z",
+              "updatedAt": "2025-11-19T11:00:02.000Z",
+              "_hlc": "1763722800000-000003-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550002000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "future-clip-other-doc-uses-normal-clock",
+      "description": "After a successor write to a far-future doc, a write to a different doc uses the normal device clock (tick), not the far-future wall.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763722800000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Far future",
+              "createdAt": "2025-11-19T10:00:00.000Z",
+              "updatedAt": "2025-11-19T10:00:00.000Z",
+              "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Local edit",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c2",
+          "data": {
+            "name": "Other",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Local edit",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c2": {
+            "name": "Other",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763550001000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Local edit",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550001000-000001-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c2",
+            "kind": "put",
+            "data": {
+              "name": "Other",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763550001000-000001-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "future-clip-successor-not-adopted-on-restart",
+      "description": "Clock initialisation (4.4) ignores this device's own stored clocks that are more than 24 h ahead of the wall clock (they can only be successors from the local-write rule): the restarted clock starts from the newest other own clock and then receives the top clock with the future clip, so a write to another doc gets a normal clock. A local edit of the far-future doc again takes its successor.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c0": {
+            "name": "Mine",
+            "createdAt": "2025-11-19T10:00:00.000Z",
+            "updatedAt": "2025-11-19T10:00:00.000Z",
+            "_hlc": "1763549000000-000004-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c1": {
+            "name": "Edited far",
+            "createdAt": "2025-11-19T10:00:00.000Z",
+            "updatedAt": "2025-11-19T10:00:00.000Z",
+            "_hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c2",
+          "data": {
+            "name": "New",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "checkClock",
+          "expect": "1763550000000-000001-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Edited again",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c0": {
+            "name": "Mine",
+            "createdAt": "2025-11-19T10:00:00.000Z",
+            "updatedAt": "2025-11-19T10:00:00.000Z",
+            "_hlc": "1763549000000-000004-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c1": {
+            "name": "Edited again",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763722800000-000002-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c2": {
+            "name": "New",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c2",
+            "kind": "put",
+            "data": {
+              "name": "New",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763722800000-000002-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Edited again",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763722800000-000002-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550001000-000000-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "future-clip-disabled-delete-tombstone",
+      "description": "Sync disabled (6.3): deleting a synced doc whose _hlc is more than 24 h ahead records a tombstone with the successor of that clock (the same local-write rule), so the delete is re-published above the version it removed. No outbox entry.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": false,
+        "docs": {
+          "clients/c1": {
+            "name": "Far future",
+            "createdAt": "2025-11-19T10:00:00.000Z",
+            "updatedAt": "2025-11-19T10:00:00.000Z",
+            "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localDelete",
+          "at": 1763550000000,
+          "path": "clients/c1"
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763722800000-000001-aaaaaaaaaaaaaaaa"
+          }
+        ],
+        "outbox": [],
+        "clock": "1763550000000-000001-aaaaaaaaaaaaaaaa"
       }
     }
   ]
