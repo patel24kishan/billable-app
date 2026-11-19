@@ -13,6 +13,7 @@ import * as dialogs from './ui/dialogs.js';
 import * as trackUi from './ui/track.js';
 import * as invoicesUi from './ui/invoices.js';
 import * as settingsUi from './ui/settings.js';
+import * as syncUi from './ui/sync.js';
 
 // Listeners and initial field values are attached before the store opens, even if it fails to open.
 bindNav();
@@ -21,6 +22,7 @@ dialogs.bind();
 trackUi.bind();
 invoicesUi.bind();
 settingsUi.bind();
+syncUi.bind();
 
 async function boot(){
   try{
@@ -32,7 +34,8 @@ async function boot(){
   state.downloads = createDownloads();
   state.receipts = createReceipts(state.store);
   // Receipts that arrived by Drive sync resolve from the local blob cache; the
-  // sync engine, when wired, replaces this with engine.receiptSource() (which can also download).
+  // sync engine, when the platform can sync, replaces this with engine.receiptSource()
+  // (which can also download) inside syncUi.init below.
   var blobCache = getBlobCache(state.store);
   setReceiptSource({ get: blobCache.get, fetch: null });
   // Fixed order: each onSnapshot fires synchronously on subscribe.
@@ -40,8 +43,11 @@ async function boot(){
   clientsUi.subscribe(invoicesUi.onClientsChanged);
   trackUi.subscribeEntries();
   trackUi.subscribeExpenses();
-  invoicesUi.subscribe();
+  invoicesUi.subscribe(syncUi.onInvoicesChanged);
   trackUi.subscribeTimer();
+  // Drive sync (Phase 7): never blocks boot; starts nothing unless sync was turned on
+  // here before and the account is still signed in. state.syncReady settles once known.
+  state.syncReady = syncUi.init(state.store);
   // Desktop smoke run only (electron/main.js opens index.html?smoke=1 when BILLABLE_SMOKE=1).
   if(window.billableDesktop && window.billableDesktop.sync && /[?&]smoke=1(&|$)/.test(location.search)){
     import('./sync/smokeHook.js').then(function(m){ m.installSmokeHook(state.store); });

@@ -932,6 +932,7 @@ export function createSyncEngine(opts = {}) {
   async function execute(kinds) {
     await loadState();
     if (kinds.has('disconnect')) return doDisconnect();
+    if (kinds.has('device')) { st.lastDeviceFileAt = 0; kinds.add('sync'); } // announceDevice (feature 7)
     if (kinds.has('merge')) await prepareMerge();
     if (kinds.has('replace')) { st.replacePending = true; await saveState(); }
     if (!control.isSyncEnabled() && !st.replacePending) {
@@ -1073,6 +1074,14 @@ export function createSyncEngine(opts = {}) {
     connect({ mode } = {}) {
       if (mode !== 'merge' && mode !== 'replace') return Promise.reject(new Error("connect: mode must be 'merge' or 'replace'"));
       return enqueue(mode);
+    },
+    /**
+     * A full sync that also rewrites this device's file on Drive now (e.g. after
+     * the device was renamed), instead of waiting for deviceFileMs. Resolves the
+     * status. (Additive, sync feature 7.)
+     */
+    announceDevice() {
+      return enqueue('device');
     },
     /** Disables sync, keeps all data, clears the saved token and read cursors. */
     disconnect() {

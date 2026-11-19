@@ -8,5 +8,8 @@ export const state = {
   clients: [], entries: [], expenses: [], invoices: [],
   settings: defaultSettings(),
   timer: { ...IDLE_TIMER },
-  invPreviewRows: null, invPreviewMeta: null
+  invPreviewRows: null, invPreviewMeta: null,
+  // Drive sync (feature 7): the runtime (src/sync/runtime.js) or null, the promise
+  // that settles once its account state is known, and the duplicate-number marks.
+  sync: null, syncReady: null, syncDuplicates: null
 };

@@ -83,6 +83,55 @@ export function clearInvoicePreview(){
   var wrap=$('#invPreviewWrap'); if(wrap) wrap.hidden=true;
 }
 
+// Sync feature 7: a short note under the invoice form (e.g. "offline, generated from this
+// device's data"); it outlives the cleared preview and goes away on the next Preview.
+function setSyncNote(text){
+  var el=$('#invSyncNote'); if(!el) return;
+  el.textContent=text||''; el.hidden=!text;
+}
+
+// What the preview shows, for "did the forced pull change it?": rows + totals.
+function previewSignature(rows){
+  var t=computeInvoiceTotals(rows, state.settings);
+  return JSON.stringify([rows.map(function(r){
+    return [r.type, r.id, r.date, r.seconds, r.amount, r.title, r.description, !!r.invoiced, !!hasReceipt(r)];
+  }), t.subtotal, t.grandTotal, t.taxLines, state.settings.currency]);
+}
+
+/**
+ * Sync feature 7: with Drive sync running, Generate first pulls what other
+ * devices did (invoice numbers, newly invoiced entries). Offline or on a sync
+ * error it continues with a short note. When the pull changed what this
+ * preview shows, nothing is generated: the refreshed preview is shown to be
+ * checked first. Resolves true when generation may go on with the current rows.
+ */
+function pullBeforeGenerate(){
+  var rt=state.sync;
+  if(!rt || !rt.isRunning()) return Promise.resolve(true);
+  var rows=state.invPreviewRows, meta=state.invPreviewMeta, btn=$('#invGenerateBtn');
+  var before=previewSignature(rows);
+  btn.disabled=true; btn.textContent='Checking for changes…';
+  return rt.forcePull().then(function(st){
+    if(state.invPreviewRows!==rows || state.invPreviewMeta!==meta) return false;
+    if(st && st.state!=='idle'){
+      var why = st.state==='offline' ? 'You\'re offline' : 'Sync could not check other devices ('+((st.lastError && st.lastError.message)||st.state)+')';
+      setSyncNote(why+', so this invoice was generated from this device\'s data.');
+      return true;
+    }
+    setSyncNote('');
+    return loadInvoicePreview({ keepAttach:true }).then(function(fresh){
+      if(!fresh || state.invPreviewRows!==fresh) return false;
+      if(previewSignature(fresh)!==before){
+        toast('Another device changed this invoice period. Check the preview, then click Generate again.');
+        return false;
+      }
+      return true;
+    });
+  }).catch(function(){ return state.invPreviewRows===rows; }).finally(function(){
+    btn.disabled=false; btn.textContent='Generate PDF Invoice';
+  });
+}
+
 /**
  * Loads the preview rows for a preview meta ({clientId, client, month, range,
  * includeBilled}) and renders them. Defaults to the current preview's meta
@@ -138,10 +187,13 @@ export function onClientsChanged(){
   if(meta && !state.clients.some(function(c){ return c.id===meta.clientId; })) clearInvoicePreview();
 }
 
-function generateInvoicePdf(){
+function generateInvoicePdf(pulled){
   if(!state.invPreviewRows || !state.invPreviewMeta) return;
   if(!state.downloads){ toast('Downloads aren\'t available in this view.','error'); return; }
   if(!state.invPreviewRows.length){ toast('Nothing to invoice for this period.','error'); return; }
+  if(pulled!==true && state.sync && state.sync.isRunning()){
+    return pullBeforeGenerate().then(function(go){ if(go) return generateInvoicePdf(true); });
+  }
   var missing=receiptsToFetch(state.invPreviewRows);
   if(missing.length){
     // Sync feature 6: ticked receipts that are only on Drive are downloaded
@@ -156,7 +208,7 @@ function generateInvoicePdf(){
         toast('A receipt could not be downloaded (offline?). Untick it or try again when online.','error');
         return;
       }
-      return generateInvoicePdf();
+      return generateInvoicePdf(true);
     });
   }
   var meta=state.invPreviewMeta;
@@ -184,23 +236,32 @@ function generateInvoicePdf(){
   });
 }
 
-function renderInvoices(){
+/** Invoice history. Sync feature 7: numbers used twice (state.syncDuplicates) are marked, the newer one gets Renumber. */
+export function renderInvoices(){
   var body=$('#invoicesBody');
   if(!state.invoices.length){ body.innerHTML=''; $('#invoicesEmpty').hidden=false; return; }
   $('#invoicesEmpty').hidden=true;
+  var dup=state.syncDuplicates;
   body.innerHTML = state.invoices.map(function(inv){
     var due = (inv.grandTotal!=null ? inv.grandTotal : inv.totalAmount);
-    return '<tr><td class="num">#'+String(inv.number).padStart(4,'0')+'</td><td>'+esc(inv.clientName)+'</td><td>'+esc(monthLabel(inv.month))+'</td>'+
+    if(!dup) return '<tr><td class="num">#'+String(inv.number).padStart(4,'0')+'</td><td>'+esc(inv.clientName)+'</td><td>'+esc(monthLabel(inv.month))+'</td>'+
       '<td class="hours num">'+inv.totalHours.toFixed(2)+'</td><td class="amount num">'+money(due, inv.currency)+'</td>'+
       '<td><button class="btn btn-ghost btn-sm" data-redownload="'+esc(inv.id)+'">Re-download</button></td></tr>';
+    var isDup=!!dup.numbers[String(inv.number)];
+    var renumber=isDup && dup.newer[inv.id] ? ' <button class="btn btn-ghost btn-sm" type="button" data-renumber="'+esc(inv.id)+'" aria-label="Renumber invoice #'+String(inv.number).padStart(4,'0')+' for '+esc(inv.clientName)+'">Renumber</button>' : '';
+    return '<tr'+(isDup?' class="dup-row"':'')+'><td class="num">#'+String(inv.number).padStart(4,'0')+(isDup?' <span class="pill dup-pill" data-dup-number="'+esc(inv.id)+'" title="Another invoice has the same number">Duplicate</span>':'')+'</td><td>'+esc(inv.clientName)+'</td><td>'+esc(monthLabel(inv.month))+'</td>'+
+      '<td class="hours num">'+inv.totalHours.toFixed(2)+'</td><td class="amount num">'+money(due, inv.currency)+'</td>'+
+      '<td><span class="dup-actions"><button class="btn btn-ghost btn-sm" data-redownload="'+esc(inv.id)+'">Re-download</button>'+renumber+'</span></td></tr>';
   }).join('');
 }
 
-export function subscribe(){
+/** onInvoicesChanged (optional) runs after every history render (sync feature 7: duplicate-number check). */
+export function subscribe(onInvoicesChanged){
   if(invoicesUnsub) invoicesUnsub();
   invoicesUnsub = state.store.collection(COLLECTIONS.invoices).orderBy('generatedAt','desc').limit(200).onSnapshot(function(snap){
     state.invoices = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
     renderInvoices();
+    if(onInvoicesChanged) onInvoicesChanged();
   }, function(err){ toast('Invoice history error: '+err.message,'error'); });
 }
 
@@ -214,6 +275,7 @@ export function bind(){
     var range=monthRange(monthVal);
     var includeBilled=$('#invIncludeBilled').checked;
     var meta={ clientId:clientId, client:state.clients.find(function(c){return c.id===clientId;}), month:monthVal, range:range, includeBilled:includeBilled };
+    setSyncNote('');
     loadInvoicePreview({ meta:meta }).catch(function(err){ toast('Could not load entries: '+err.message,'error'); });
   });
 

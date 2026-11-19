@@ -10,7 +10,7 @@
 
 <div class="app">
   <aside class="rail">
-    <div class="brand"><span class="brand-mark">🧾</span><span class="brand-name">Billable</span></div>
+    <div class="brand"><span class="brand-mark">🧾</span><span class="brand-name">Billable</span><button type="button" class="sync-nav" id="navSyncBtn" data-dot="off" hidden><span class="sync-dot" aria-hidden="true"></span><span class="sr-only" id="navSyncLabel">Sync status</span></button></div>
     <nav class="nav" id="nav">
       <button class="nav-item active" data-view="track">Track Time</button>
       <button class="nav-item" data-view="clients">Clients</button>
@@ -159,6 +159,7 @@
     <!-- INVOICES -->
     <section id="view-invoices" class="view">
       <div class="view-head"><div><h1>Invoices</h1><div class="view-sub">Turn a month of tracked time into a PDF.</div></div></div>
+      <div id="invDupBanner" class="banner banner-warn" role="status" hidden></div>
 
       <div class="card">
         <div class="card-title">Generate an invoice</div>
@@ -185,6 +186,7 @@
             <button class="btn btn-primary" id="invGenerateBtn">Generate PDF Invoice</button>
           </div>
         </div>
+        <div class="view-sub sync-note" id="invSyncNote" role="status" hidden></div>
       </div>
 
       <div class="card">
@@ -247,6 +249,49 @@
         <div class="field"><label for="setNotes">Payment instructions / notes</label><textarea id="setNotes" placeholder="e.g. Payment due within 15 days. E-transfer to you@example.com"></textarea></div>
         <button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button>
       </div>
+      <div class="card" id="syncCard">
+        <div class="card-title">Sync with Google Drive</div>
+        <div class="card-sub">Keep your clients, time, expenses, invoices and settings the same on every device you sign in on. Your data goes to a private app folder in your own Google Drive. A running timer stays on its device.</div>
+        <div id="syncNotConfigured" hidden>
+          <p class="sync-text">Sync isn't set up in this copy of Billable. It needs a Google sign-in client ID; the steps are in <code>docs/sync/google-cloud-setup.md</code>.</p>
+        </div>
+        <div id="syncSignedOut" hidden>
+          <p class="sync-text" id="syncSignedOutText">Sign in with your Google account to turn on sync.</p>
+          <button class="btn btn-primary" type="button" id="syncSignInBtn">Sign in with Google</button>
+        </div>
+        <div id="syncSigningIn" hidden>
+          <p class="sync-text" id="syncSigningInText" role="status">Finish signing in in your browser…</p>
+        </div>
+        <div id="syncSignedIn" hidden>
+          <p class="sync-text">Signed in as <strong id="syncEmail"></strong><span id="syncPersistNote" hidden> — this computer can't store the sign-in securely, so you'll sign in again next time.</span></p>
+          <div class="sync-status" data-dot="off" id="syncStatusRow">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span id="syncStatusLine" role="status" aria-live="polite"></span>
+          </div>
+          <div class="row-actions" id="syncErrorActions" hidden>
+            <button class="btn btn-primary btn-sm" type="button" id="syncSignInAgainBtn">Sign in again</button>
+          </div>
+          <div id="syncOffBox" hidden>
+            <p class="sync-text">Sync is off on this device.</p>
+            <button class="btn btn-primary btn-sm" type="button" id="syncTurnOnBtn">Turn on sync</button>
+          </div>
+          <div id="syncRejected" class="sync-rejected" hidden>
+            <div class="sync-rejected-title" id="syncRejectedTitle"></div>
+            <ul id="syncRejectedList"></ul>
+          </div>
+          <div class="field sync-device">
+            <label for="syncDeviceName">This device's name</label>
+            <div class="inline-edit">
+              <input type="text" id="syncDeviceName" maxlength="60" placeholder="e.g. Office laptop">
+              <button class="btn btn-ghost btn-sm" type="button" id="syncDeviceNameSaveBtn">Save name</button>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-ghost" type="button" id="syncNowBtn">Sync now</button>
+            <button class="btn btn-ghost" type="button" id="syncSignOutBtn">Sign out</button>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 </div>
@@ -258,6 +303,25 @@
     <div class="modal-actions">
       <button class="btn btn-ghost" id="confirmCancelBtn">Cancel</button>
       <button class="btn btn-danger" id="confirmOkBtn">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div id="syncFirstModal" class="modal-overlay" hidden>
+  <div class="modal sync-first" role="dialog" aria-modal="true" aria-labelledby="syncFirstTitle">
+    <div class="card-title" id="syncFirstTitle" style="margin-bottom:10px;">This device already has data</div>
+    <p>Choose how to start syncing it with Google Drive.</p>
+    <div class="sync-choice">
+      <button class="btn btn-primary" type="button" id="syncMergeBtn">Merge with Drive</button>
+      <p>Keeps everything on this device and on Drive, and combines them.</p>
+      <p class="sync-warn-text" id="syncMergeSettingsWarn" hidden>Settings saved on this device (rate, business details, tax, next invoice number) will replace the settings on Drive.</p>
+    </div>
+    <div class="sync-choice">
+      <button class="btn btn-danger" type="button" id="syncReplaceBtn">Replace this device's data with the Drive copy</button>
+      <p>Deletes this device's clients, time, expenses, invoices and settings, then downloads the copy from Drive.</p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" type="button" id="syncFirstCancelBtn">Cancel</button>
     </div>
   </div>
 </div>
