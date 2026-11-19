@@ -15,7 +15,12 @@
 //                               written is reflected in it.
 //   device-<deviceId>.json      { v:1, deviceId, name, platform, lastSeenHlc,
 //                                 lastAppliedSeq:{<deviceId>:<seq>}, pendingOps, updated }
-//   blob-<sha256>               receipts (feature 6; ignored by the engine)
+//   blob-<sha256>.json          a receipt image (feature 6, see blobs.js):
+//                               { v:1, sha256, type, dataUrl }; sha256 = hex
+//                               SHA-256 of the dataUrl string (UTF-8). Stored
+//                               once per content hash, immutable, garbage-
+//                               collected only by compaction. Not an op file:
+//                               pull ignores it (parseFileName -> { type:'blob' }).
 // Any other name is ignored.
 
 export const PROTOCOL_VERSION = 1;
@@ -32,6 +37,20 @@ export function snapshotName(n) {
 }
 export function deviceFileName(deviceId) {
   return 'device-' + deviceId + '.json';
+}
+
+export const BLOB_PREFIX = 'blob-';
+const BLOB_RE = /^blob-([0-9a-f]{64})\.json$/;
+
+/** 'blob-<sha256>.json' (sha256: 64 lowercase hex chars). */
+export function blobName(sha256) {
+  return BLOB_PREFIX + sha256 + '.json';
+}
+
+/** The sha256 of a 'blob-<sha256>.json' name, or null. */
+export function parseBlobName(name) {
+  const m = typeof name === 'string' ? BLOB_RE.exec(name) : null;
+  return m ? m[1] : null;
 }
 
 /**

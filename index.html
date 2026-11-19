@@ -291,6 +291,7 @@
       <label>Receipt (optional, JPEG or PNG)</label>
       <div id="editExpenseReceiptCurrent" style="display:flex;align-items:center;gap:10px;margin-bottom:8px;" hidden>
         <img id="editExpenseReceiptThumb" alt="Current receipt" style="width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--border);">
+        <span class="receipt-state" id="editExpenseReceiptStatus" role="status" hidden></span>
         <button type="button" class="muted-link" id="editExpenseReceiptRemoveBtn">Remove receipt</button>
       </div>
       <input type="file" id="editExpenseReceiptFile" accept="image/jpeg,image/png">
@@ -306,6 +307,7 @@
   <div class="modal" style="max-width:520px;">
     <div class="card-title" id="receiptViewTitle" style="margin-bottom:14px;">Receipt</div>
     <img id="receiptViewImg" alt="Receipt" style="width:100%;border-radius:8px;border:1px solid var(--border);display:block;">
+    <p class="receipt-state" id="receiptViewStatus" role="status" hidden></p>
     <div class="modal-actions" style="margin-top:16px;">
       <button class="btn btn-ghost" id="receiptViewCloseBtn" type="button">Close</button>
     </div>

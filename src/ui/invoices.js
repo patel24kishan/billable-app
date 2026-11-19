@@ -3,7 +3,7 @@ import { $, esc } from './dom.js';
 import { toast } from './toast.js';
 import { state } from '../state.js';
 import { COLLECTIONS } from '../lib/schema.js';
-import { hasReceipt } from '../lib/receipts.js';
+import { hasReceipt, getReceipt, ensureReceipt, receiptState, invoiceReceiptsMissing, ensureInvoiceReceipts } from '../lib/receipts.js';
 import { fmtDateShort, hoursFromSeconds, monthRange, monthLabel, currentMonthStr } from '../domain/dates.js';
 import { money } from '../domain/money.js';
 import { formatRatePct, taxJurisdictionLabel } from '../domain/tax.js';
@@ -13,6 +13,30 @@ import { buildPreviewRows, applyAttachReceipt, buildInvoiceDoc, invoicePdfFilena
 import { openEditExpense, onExpenseSaved, openEditEntry, onEntrySaved } from './dialogs.js';
 
 var invoicesUnsub=null;
+
+// Sync feature 6: a previewed receipt that is only on Drive shows a light
+// state and is fetched in the background; the preview re-renders when it lands.
+function receiptStateHtml(r){
+  var s=receiptState(r);
+  if(s==='ready' || s==='none') return '';
+  if(s==='loading') fetchPreviewReceipt(r);
+  return ' <span class="receipt-state" data-receipt-state="'+s+'" data-state="'+s+'">'+(s==='unavailable'?'receipt unavailable offline':'downloading receipt…')+'</span>';
+}
+var previewFetches={};
+function fetchPreviewReceipt(r){
+  if(previewFetches[r.id]) return;
+  previewFetches[r.id]=true;
+  var rows=state.invPreviewRows;
+  ensureReceipt(r).then(function(){
+    delete previewFetches[r.id];
+    if(state.invPreviewRows===rows && rows && !$('#invPreviewWrap').hidden) renderInvoicePreview();
+  });
+}
+
+// Receipts that are ticked but only on Drive; Generate downloads them first.
+function receiptsToFetch(rows){
+  return rows.filter(function(r){ return r.type==='expense' && hasReceipt(r) && r.attachReceipt!==false && !getReceipt(r); });
+}
 
 export function renderInvoicePreview(){
   var wrap=$('#invPreviewWrap'); wrap.hidden=false;
@@ -27,7 +51,7 @@ export function renderInvoicePreview(){
   body.innerHTML = state.invPreviewRows.map(function(r){
     if(r.type==='expense'){
       return '<tr><td>'+fmtDateShort(r.date)+'</td><td>'+esc(r.title)+' <span class="pill pill-muted">Expense</span>'+
-        (hasReceipt(r)?' 📎 <label class="attach-receipt"><input type="checkbox" data-attach-receipt="'+esc(r.id)+'"'+(r.attachReceipt!==false?' checked':'')+' aria-label="Attach receipt for '+esc(r.title)+'"> Attach receipt</label>':'')+
+        (hasReceipt(r)?' 📎 <label class="attach-receipt"><input type="checkbox" data-attach-receipt="'+esc(r.id)+'"'+(r.attachReceipt!==false?' checked':'')+' aria-label="Attach receipt for '+esc(r.title)+'"> Attach receipt</label>'+receiptStateHtml(r):'')+
         '</td><td class="hours num">—</td><td class="amount num">'+money(r.amount, state.settings.currency)+'</td>'+
         editCell('data-edit-preview-exp', r.id, 'Edit expense '+r.title)+'</tr>';
     }
@@ -118,6 +142,23 @@ function generateInvoicePdf(){
   if(!state.invPreviewRows || !state.invPreviewMeta) return;
   if(!state.downloads){ toast('Downloads aren\'t available in this view.','error'); return; }
   if(!state.invPreviewRows.length){ toast('Nothing to invoice for this period.','error'); return; }
+  var missing=receiptsToFetch(state.invPreviewRows);
+  if(missing.length){
+    // Sync feature 6: ticked receipts that are only on Drive are downloaded
+    // before the invoice snapshot is built, so it embeds their bytes as before.
+    var rows=state.invPreviewRows, btn=$('#invGenerateBtn');
+    btn.disabled=true; btn.textContent='Downloading receipts…';
+    return Promise.all(missing.map(ensureReceipt)).then(function(got){
+      btn.disabled=false; btn.textContent='Generate PDF Invoice';
+      if(state.invPreviewRows!==rows) return;
+      if(got.some(function(x){ return !x; })){
+        renderInvoicePreview();
+        toast('A receipt could not be downloaded (offline?). Untick it or try again when online.','error');
+        return;
+      }
+      return generateInvoicePdf();
+    });
+  }
   var meta=state.invPreviewMeta;
   var client=meta.client;
   var built=buildInvoiceDoc({ rows:state.invPreviewRows, meta:meta, settings:state.settings, generatedAt:new Date().toISOString() });
@@ -211,10 +252,38 @@ export function bind(){
     var id=e.target.dataset.redownload; if(!id) return;
     var inv=state.invoices.find(function(x){return x.id===id;}); if(!inv) return;
     if(!state.downloads){ toast('Downloads aren\'t available in this view.','error'); return; }
-    var pdf;
-    try{ pdf=buildPdfDoc(inv); }catch(err){ toast('Could not rebuild PDF: '+err.message,'error'); return; }
-    var blob=pdf.output('blob');
-    var filename=invoicePdfFilename(inv.number, inv.clientName.replace(/[^a-z0-9]+/gi,'-'), inv.month);
-    state.downloads.save({filename:filename,data:blob}).catch(function(err){ if(err.code!=='declined') toast('Could not save: '+err.message,'error'); });
+    if(invoiceReceiptsMissing(inv)){
+      // Sync feature 6: an invoice from another device stores receipt refs; fetch
+      // the bytes first and never save a PDF that is missing receipt pages.
+      var btn=e.target, label=btn.textContent;
+      btn.disabled=true; btn.textContent='Downloading receipts…';
+      ensureInvoiceReceipts(inv).then(function(full){
+        btn.disabled=false; btn.textContent=label;
+        if(!full){ toast('A receipt could not be downloaded (offline?). Try again when online.','error'); return; }
+        saveInvoicePdf(full);
+      });
+      return;
+    }
+    saveInvoicePdf(ensureInlineReceipts(inv));
   });
+}
+
+// Fills ref-only receipts whose bytes are already cached (no download needed).
+function ensureInlineReceipts(inv){
+  if(!(inv.receipts||[]).some(function(r){ return r && !r.dataUrl && r.ref; })) return inv;
+  return Object.assign({}, inv, { receipts: inv.receipts.map(function(r){
+    if(!r || r.dataUrl || !r.ref) return r;
+    var rc=getReceipt({ receiptRef:r.ref, receiptType:r.type, receiptW:r.width, receiptH:r.height });
+    var out=Object.assign({}, r, { dataUrl: rc && rc.dataUrl });
+    delete out.ref;
+    return out;
+  }) });
+}
+
+function saveInvoicePdf(inv){
+  var pdf;
+  try{ pdf=buildPdfDoc(inv); }catch(err){ toast('Could not rebuild PDF: '+err.message,'error'); return; }
+  var blob=pdf.output('blob');
+  var filename=invoicePdfFilename(inv.number, inv.clientName.replace(/[^a-z0-9]+/gi,'-'), inv.month);
+  state.downloads.save({filename:filename,data:blob}).catch(function(err){ if(err.code!=='declined') toast('Could not save: '+err.message,'error'); });
 }

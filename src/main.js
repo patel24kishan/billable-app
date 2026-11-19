@@ -3,7 +3,8 @@ import './fonts.css';
 import './style.css';
 import { createStore } from './lib/store/index.js';
 import { createDownloads } from './lib/downloads.js';
-import { createReceipts } from './lib/receipts.js';
+import { createReceipts, setReceiptSource } from './lib/receipts.js';
+import { getBlobCache } from './sync/blobs.js';
 import { state } from './state.js';
 import { toast } from './ui/toast.js';
 import { bindNav } from './ui/nav.js';
@@ -30,6 +31,10 @@ async function boot(){
   }
   state.downloads = createDownloads();
   state.receipts = createReceipts(state.store);
+  // Receipts that arrived by Drive sync resolve from the local blob cache; the
+  // sync engine, when wired, replaces this with engine.receiptSource() (which can also download).
+  var blobCache = getBlobCache(state.store);
+  setReceiptSource({ get: blobCache.get, fetch: null });
   // Fixed order: each onSnapshot fires synchronously on subscribe.
   settingsUi.subscribe(function(){ if(state.invPreviewRows) invoicesUi.renderInvoicePreview(); });
   clientsUi.subscribe(invoicesUi.onClientsChanged);

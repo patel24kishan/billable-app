@@ -26,7 +26,8 @@ const SYNCED_COLLECTIONS = Object.freeze([COLLECTIONS.clients, COLLECTIONS.entri
  * Synced vs local-only: the one place that decides what may leave the device.
  * Synced: every doc in clients, entries, expenses, invoices, plus the single
  * doc settings/main. Local-only: everything else (state/timer, local/*,
- * sync_outbox/*, sync_tombstones/*, any other settings doc, nested paths).
+ * sync_outbox/*, sync_tombstones/*, local_blobs/* (downloaded receipt
+ * blobs, src/sync/blobs.js), any other settings doc, nested paths).
  * Pure; the Kotlin/Swift ports use the same list.
  */
 export function isSyncedPath(collection, id) {

@@ -3,11 +3,22 @@ import { $ } from './dom.js';
 import { toast } from './toast.js';
 import { state } from '../state.js';
 import { COLLECTIONS } from '../lib/schema.js';
-import { fileToCompressedDataUrl, hasReceipt, getReceipt, receiptFields, clearedReceiptFields } from '../lib/receipts.js';
+import { fileToCompressedDataUrl, hasReceipt, getReceipt, ensureReceipt, receiptUpdateFields } from '../lib/receipts.js';
 import { hoursFromSeconds } from '../domain/dates.js';
 
 var editExpenseReceiptRemoved=false;
 var editExpenseHadReceipt=false;
+var editExpenseCurrent=null; // the expense the edit modal was opened with
+var receiptViewSeq=0;
+
+// Light status text for a receipt whose bytes are still on Drive (sync feature 6).
+var RECEIPT_LOADING='Downloading receipt…';
+var RECEIPT_UNAVAILABLE='Receipt unavailable offline.';
+function showReceiptState(el, s){
+  el.dataset.state=s;
+  el.textContent = s==='unavailable' ? RECEIPT_UNAVAILABLE : RECEIPT_LOADING;
+  el.hidden=false;
+}
 
 export function confirmDialog(text){
   return new Promise(function(resolve){
@@ -48,10 +59,25 @@ export function onEntrySaved(cb){
 }
 
 /* ---------------- receipt view ---------------- */
+/**
+ * Shows the receipt. A receipt that is only on Drive shows "Downloading
+ * receipt…" while ensureReceipt() fetches it, then the image, or "Receipt
+ * unavailable offline." Resolves true once the image is shown.
+ */
 export function openReceiptView(expense){
+  var seq=++receiptViewSeq;
+  var img=$('#receiptViewImg'), status=$('#receiptViewStatus');
   $('#receiptViewTitle').textContent='Receipt — '+expense.title;
-  $('#receiptViewImg').src=getReceipt(expense).dataUrl;
+  var rc=getReceipt(expense);
   $('#receiptViewModal').hidden=false;
+  if(rc){ img.src=rc.dataUrl; img.hidden=false; status.hidden=true; return Promise.resolve(true); }
+  img.src=''; img.hidden=true; showReceiptState(status, 'loading');
+  return ensureReceipt(expense).then(function(r){
+    if(seq!==receiptViewSeq || $('#receiptViewModal').hidden) return !!r;
+    if(r){ img.src=r.dataUrl; img.hidden=false; status.hidden=true; }
+    else showReceiptState(status, 'unavailable');
+    return !!r;
+  });
 }
 
 /* ---------------- edit expense ---------------- */
@@ -82,8 +108,23 @@ function fillEditExpense(id, x){
   $('#editExpenseReceiptFile').value='';
   editExpenseReceiptRemoved=false;
   editExpenseHadReceipt=hasReceipt(x);
+  editExpenseCurrent=x;
+  var status=$('#editExpenseReceiptStatus'); status.hidden=true;
   $('#editExpenseReceiptThumb').hidden=false; $('#editExpenseReceiptRemoveBtn').textContent='Remove receipt';
-  if(editExpenseHadReceipt){ $('#editExpenseReceiptThumb').src=getReceipt(x).dataUrl; $('#editExpenseReceiptCurrent').hidden=false; }
+  if(editExpenseHadReceipt){
+    var rc=getReceipt(x);
+    $('#editExpenseReceiptCurrent').hidden=false;
+    if(rc) $('#editExpenseReceiptThumb').src=rc.dataUrl;
+    else {
+      // Only on Drive so far: fetch it for the thumbnail (sync feature 6).
+      $('#editExpenseReceiptThumb').src=''; $('#editExpenseReceiptThumb').hidden=true; showReceiptState(status, 'loading');
+      ensureReceipt(x).then(function(r){
+        if(editExpenseCurrent!==x || $('#editExpenseModal').hidden || editExpenseReceiptRemoved || $('#editExpenseReceiptFile').files[0]) return;
+        if(r){ $('#editExpenseReceiptThumb').src=r.dataUrl; $('#editExpenseReceiptThumb').hidden=false; status.hidden=true; }
+        else showReceiptState(status, 'unavailable');
+      });
+    }
+  }
   else { $('#editExpenseReceiptCurrent').hidden=true; $('#editExpenseReceiptThumb').src=''; }
   $('#editExpenseModal').hidden=false;
 }
@@ -102,7 +143,7 @@ export function bind(){
       .catch(function(err){ toast('Could not update: '+err.message,'error'); });
   });
 
-  $('#receiptViewCloseBtn').addEventListener('click', function(){ $('#receiptViewModal').hidden=true; $('#receiptViewImg').src=''; });
+  $('#receiptViewCloseBtn').addEventListener('click', function(){ $('#receiptViewModal').hidden=true; $('#receiptViewImg').src=''; $('#receiptViewStatus').hidden=true; });
 
   $('#editExpenseCancelBtn').addEventListener('click', function(){ $('#editExpenseModal').hidden=true; });
   // With no stored receipt the Remove control is hidden; picking a file reveals it as
@@ -131,10 +172,10 @@ export function bind(){
       saveBtn.disabled=true; saveBtn.textContent='Attaching…';
       try{
         var receipt=await fileToCompressedDataUrl(newFile);
-        Object.assign(data, receiptFields(receipt));
+        Object.assign(data, receiptUpdateFields(editExpenseCurrent, receipt));
       }catch(err){ toast(err.message,'error'); saveBtn.disabled=false; saveBtn.textContent='Save Changes'; return; }
     } else if(editExpenseReceiptRemoved){
-      Object.assign(data, clearedReceiptFields());
+      Object.assign(data, receiptUpdateFields(editExpenseCurrent, null));
     }
     state.store.collection(COLLECTIONS.expenses).doc(id).update(data)
       .then(function(){

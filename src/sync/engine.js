@@ -89,6 +89,53 @@
 //   than deviceExpiryMs that comes back with old unpushed ops could revive a
 //   doc whose tombstone was pruned.
 //
+// RECEIPT BLOBS (feature 6, see blobs.js for the formats):
+//   - Ref substitution happens HERE, at push time (and in buildSnapshot): the
+//     outbox ops keep the plain local record; toWireOps() turns every expense
+//     put that has `receiptData` into one with `receiptRef: sha256(dataUrl)`
+//     (or receiptRef null when the receipt was removed) before the batch is
+//     written. Batches and snapshots therefore never carry receipt bytes.
+//   - Upload: before a batch/snapshot that references blobs is created, the
+//     blob files are listed ONCE per cycle (namePrefix 'blob-', names cached in
+//     memory for the rest of the cycle) and every missing one is created as
+//     blob-<sha>.json { v:1, sha256, type, dataUrl }. A ref whose bytes are
+//     only in this device's cache is re-uploaded the same way when missing.
+//     Creating the same hash twice is harmless (same content; reads take any).
+//     Listing is skipped entirely when the ops reference no receipt.
+//   - Download is lazy: after every successful pull, expenses with a
+//     receiptRef, no inline receiptData and no cached copy are fetched in the
+//     background (prefetchReceipts, at most blobFetchConcurrency at a time)
+//     into the local-only cache local_blobs/<sha>. fetchReceipt(sha) does the
+//     same on demand (receiptSource() is what src/lib/receipts.js uses). A
+//     downloaded blob is verified (its dataUrl must hash to its name) before
+//     it is cached. A blob that is not on Drive is not retried for
+//     blobRetryMs; an offline or other error stops the background run (it is
+//     retried after the next successful pull).
+//   - Deleting or replacing a receipt never deletes a blob (another device may
+//     still reference it). Compaction cleanup garbage-collects a blob file
+//     only when no expense or invoice in the newest snapshot(s) references
+//     it, no local expense or invoice references it (ref or inline bytes),
+//     and its modifiedTime is older than batchGraceMs (7 days), the same
+//     grace as batch files.
+//   - Invoices: each `receipts[]` entry's dataUrl is replaced on the wire by
+//     `ref` the same way (and uploaded by the same rules); an invoice applied
+//     from Drive keeps refs only. Invoice receipt blobs are not prefetched:
+//     they are downloaded when the invoice PDF is rebuilt (receipts.js
+//     ensureInvoiceReceipts).
+//
+// BATCH SIZE: every batch file stays at or below maxBatchBytes (8 MB, under
+//   the desktop proxy's 10 MB body cap), measured as UTF-8 JSON. A push splits
+//   the drained ops into as many batches as needed, in outbox order (each
+//   batch gets its own seq and is acked only after it was created). An op
+//   that cannot fit even alone (or that references a blob larger than the
+//   limit) can never be written, so it is NOT left to block the queue: it is
+//   removed from the outbox (the local doc keeps the change; other devices do
+//   not get it), recorded in rejectedOps (engine state, last 100), and the
+//   cycle ends in status 'error' with lastError { code: 'op_too_large',
+//   message, ops }. Every other op is still pushed, and polling continues
+//   (only 'auth' errors stop the loop). A snapshot larger than the limit is
+//   not written (compaction is skipped and logged; batches stay readable).
+//
 // ERRORS: 'auth' -> status 'error' (lastError.code 'auth'), no automatic retry
 //   until syncNow/connect succeeds; 'offline' -> status 'offline'; everything
 //   else (429, 403, 5xx, unknown) -> status 'backoff'. Offline and backoff
@@ -104,6 +151,10 @@ import {
 } from './layout.js';
 import { classifyError, assertTransport, createDriveError } from './transport.js';
 import { findDuplicateInvoiceNumbers } from './duplicates.js';
+import {
+  BLOB_PREFIX, blobName, parseBlobName, toWireOps, opReceiptRefs, opRefs, receiptRefOf, invoiceReceiptRefs,
+  verifyBlobFile, getBlobCache, sha256Hex, utf8Length
+} from './blobs.js';
 
 export { findDuplicateInvoiceNumbers };
 
@@ -123,10 +174,14 @@ export const DEFAULT_INTERVALS = Object.freeze({
   batchGraceMs: 7 * DAY,
   tombstoneGraceMs: 30 * DAY,
   deviceExpiryMs: 90 * DAY,
-  maxOpsPerBatch: 5000
+  maxOpsPerBatch: 5000,
+  maxBatchBytes: 8 * 1024 * 1024,
+  blobFetchConcurrency: 2,
+  blobRetryMs: 10 * 60 * 1000
 });
 
 const GONE_LIMIT = 1000;
+const REJECTED_LIMIT = 100;
 
 function freshCursors() {
   return {
@@ -143,7 +198,7 @@ function freshCursors() {
 }
 
 function freshState() {
-  return Object.assign({ v: 1, nextSeq: 1, deviceFileId: null, lastDeviceFileAt: 0, lastCompactCheckAt: 0, pruneCandidate: null, replacePending: false }, freshCursors());
+  return Object.assign({ v: 1, nextSeq: 1, deviceFileId: null, lastDeviceFileAt: 0, lastCompactCheckAt: 0, pruneCandidate: null, replacePending: false, rejectedOps: [] }, freshCursors());
 }
 
 function clone(v) {
@@ -160,6 +215,8 @@ function clone(v) {
  *   intervals  overrides of DEFAULT_INTERVALS
  *   platform   'web' | 'desktop' | 'android' | 'ios' (device file only)
  *   random     () => [0,1) for backoff jitter
+ *   blobCache  the local receipt blob cache (default getBlobCache(store))
+ *   hash       (string) => Promise<hex sha256> (default Web Crypto sha256Hex)
  */
 export function createSyncEngine(opts = {}) {
   const store = opts.store;
@@ -173,6 +230,8 @@ export function createSyncEngine(opts = {}) {
   const random = opts.random || Math.random;
   const platform = opts.platform || 'web';
   const iv = Object.assign({}, DEFAULT_INTERVALS, opts.intervals || {});
+  const blobCache = opts.blobCache || getBlobCache(store);
+  const hash = opts.hash || sha256Hex;
 
   let st = null; // engine bookkeeping, loaded lazily
   let started = false;
@@ -279,6 +338,8 @@ export function createSyncEngine(opts = {}) {
     plan.others = {};
     snapshots.forEach((s) => { plan.others[s.file.id] = s.file.name; });
     devices.forEach((d) => { plan.others[d.file.id] = d.file.name; });
+    // Receipt blobs are remembered too, so their later GC removal is a known file (no forced full pull).
+    files.forEach((f) => { if (f && parseBlobName(f.name)) plan.others[f.id] = f.name; });
     const newest = snapshots[0];
     let covers = null;
     if (newest && (force || !cur.initialized || newest.n > cur.snapshotN)) {
@@ -381,7 +442,7 @@ export function createSyncEngine(opts = {}) {
           if (st.read[ch.fileId] !== undefined) return;
           if (p.deviceId === me) { markRead(ch.fileId, ch.file.name, me, p.seq); return; }
           found.set(ch.fileId, { file: Object.assign({ id: ch.fileId }, ch.file), deviceId: p.deviceId, seq: p.seq });
-        } else if (p.type === 'snapshot' || p.type === 'device') {
+        } else if (p.type === 'snapshot' || p.type === 'device' || parseBlobName(ch.file.name)) {
           st.others[ch.fileId] = ch.file.name;
         }
       });
@@ -424,17 +485,63 @@ export function createSyncEngine(opts = {}) {
   async function push() {
     const me = await selfId();
     for (let round = 0; round < 1000; round++) {
-      const ops = control.drainOutbox(iv.maxOpsPerBatch);
-      if (!ops.length) return;
-      const seq = st.nextSeq;
-      st.nextSeq = seq + 1;
-      await saveState(); // reserve the seq before the file exists
-      const name = batchName(me, seq);
-      const res = await transport.createFile(name, { v: PROTOCOL_VERSION, deviceId: me, seq, createdAt: iso(now()), ops });
-      markRead(res.id, name, me, seq);
-      await saveState();
-      await control.ackOutbox(ops.map((o) => o.opId));
+      const raw = control.drainOutbox(iv.maxOpsPerBatch);
+      if (!raw.length) return;
+      const { ops, blobs } = await toWireOps(raw, hash); // receipt bytes -> refs
+      const plan = planBatches(me, raw, ops, blobs);
+      if (plan.rejected.length) {
+        // Can never be written (see BATCH SIZE): dropped from the outbox,
+        // remembered, reported as 'op_too_large' when the cycle ends.
+        const infos = plan.rejected.map((r) => r.info);
+        st.rejectedOps = (st.rejectedOps || []).concat(infos).slice(-REJECTED_LIMIT);
+        cycleRejected.push(...infos);
+        await saveState();
+        await control.ackOutbox(infos.map((r) => r.opId));
+      }
+      const kept = plan.chunks.flatMap((c) => c.ops);
+      const keptBlobs = new Map();
+      const keptRefs = opReceiptRefs(kept);
+      keptRefs.forEach((r) => { if (blobs.has(r)) keptBlobs.set(r, blobs.get(r)); });
+      await ensureBlobs(keptBlobs, keptRefs); // blobs exist before any batch points at them
+      for (const chunk of plan.chunks) {
+        const seq = st.nextSeq;
+        st.nextSeq = seq + 1;
+        await saveState(); // reserve the seq before the file exists
+        const name = batchName(me, seq);
+        const res = await transport.createFile(name, { v: PROTOCOL_VERSION, deviceId: me, seq, createdAt: iso(now()), ops: chunk.ops });
+        markRead(res.id, name, me, seq);
+        await saveState();
+        await control.ackOutbox(chunk.opIds);
+      }
     }
+  }
+
+  // Size-aware batching (see BATCH SIZE above). Keeps outbox order. Returns
+  // { chunks: [{ ops, opIds, bytes }], rejected: [{ info }] }.
+  function planBatches(me, raw, ops, blobs) {
+    const limit = iv.maxBatchBytes;
+    const envelope = utf8Length(JSON.stringify({ v: PROTOCOL_VERSION, deviceId: me, seq: Number.MAX_SAFE_INTEGER, createdAt: iso(now()), ops: [] }));
+    const tooBigBlobs = new Set();
+    blobs.forEach((b, sha) => { if (utf8Length(JSON.stringify(b)) > limit) tooBigBlobs.add(sha); });
+    const chunks = [];
+    const rejected = [];
+    let cur = null;
+    ops.forEach((op, i) => {
+      const bytes = utf8Length(JSON.stringify(op)) + 1; // + the separating comma
+      const badBlob = opRefs(op).some((r) => tooBigBlobs.has(r));
+      if (envelope + bytes > limit || badBlob) {
+        rejected.push({ info: { opId: raw[i].opId, collection: op.collection, id: op.id, hlc: op.hlc, bytes, reason: badBlob ? 'blob_too_large' : 'op_too_large', at: iso(now()) } });
+        return;
+      }
+      if (!cur || cur.bytes + bytes > limit) {
+        cur = { ops: [], opIds: [], bytes: envelope };
+        chunks.push(cur);
+      }
+      cur.ops.push(op);
+      cur.opIds.push(raw[i].opId);
+      cur.bytes += bytes;
+    });
+    return { chunks, rejected };
   }
 
   // ---- connect: Replace -----------------------------------------------------
@@ -530,7 +637,9 @@ export function createSyncEngine(opts = {}) {
     control.listTombstones().forEach((t) => {
       ops.push({ v: PROTOCOL_VERSION, opId: 's' + n + '-' + me + '-' + (i++), deviceId: me, hlc: t.hlc, collection: t.collection, id: t.id, kind: 'delete' });
     });
-    return { v: PROTOCOL_VERSION, n, createdBy: me, createdAt: iso(now()), covers: Object.assign({}, st.maxRead), ops };
+    const wire = await toWireOps(ops, hash); // no receipt bytes in snapshots either
+    await ensureBlobs(wire.blobs, wire.refs);
+    return { v: PROTOCOL_VERSION, n, createdBy: me, createdAt: iso(now()), covers: Object.assign({}, st.maxRead), ops: wire.ops };
   }
 
   async function learnNewestSnapshot(snapshots) {
@@ -566,6 +675,11 @@ export function createSyncEngine(opts = {}) {
     }
     const n = (snapshots[0] ? snapshots[0].n : 0) + 1;
     const snap = await buildSnapshot(me, n);
+    const size = utf8Length(JSON.stringify(snap));
+    if (size > iv.maxBatchBytes) {
+      log('warn', 'snapshot would be ' + size + ' bytes (limit ' + iv.maxBatchBytes + '); compaction skipped');
+      return false;
+    }
     const created = await transport.createFile(snapshotName(n), snap);
     let back = null;
     try {
@@ -591,6 +705,7 @@ export function createSyncEngine(opts = {}) {
     if (!snapshots.length) return;
     const newestN = snapshots[0].n;
     const coversList = [];
+    const referenced = new Set();
     for (const s of snapshots.filter((x) => x.n === newestN)) {
       let data;
       try {
@@ -601,6 +716,7 @@ export function createSyncEngine(opts = {}) {
       }
       if (!isSnapshot(data)) return; // an unreadable newest snapshot: delete nothing
       coversList.push(data.covers);
+      opReceiptRefs(data.ops).forEach((r) => referenced.add(r));
     }
     if (!coversList.length) return;
     async function del(id) {
@@ -613,6 +729,155 @@ export function createSyncEngine(opts = {}) {
     for (const b of batches) {
       if (b.seq <= (covered[b.deviceId] || 0) && fileTime(b.file) < cutoff) await del(b.file.id);
     }
+    await collectBlobGarbage(files, referenced, cutoff, del);
+  }
+
+  // Blob GC (see RECEIPT BLOBS above). `referenced` = refs of the newest snapshot(s).
+  async function collectBlobGarbage(files, referenced, cutoff, del) {
+    const candidates = (files || []).filter((f) => {
+      const sha = parseBlobName(f && f.name);
+      return sha && !referenced.has(sha) && fileTime(f) < cutoff;
+    });
+    if (!candidates.length) return;
+    const local = await localReceiptRefs();
+    for (const f of candidates) {
+      const sha = parseBlobName(f.name);
+      if (local.has(sha)) continue;
+      await del(f.id);
+      if (blobKnown) blobKnown.delete(sha);
+      log('info', 'removed unreferenced receipt blob ' + f.name);
+    }
+  }
+
+  // Every receipt this device's synced expenses point at: refs, and the hash
+  // of inline bytes (an inline receipt not pushed yet must never lose its blob).
+  async function localReceiptRefs() {
+    const refs = new Set();
+    const snap = await store.collection('expenses').get();
+    for (const d of snap.docs) {
+      const data = d.data() || {};
+      const r = receiptRefOf(data);
+      if (r) refs.add(r);
+      if (typeof data.receiptData === 'string' && data.receiptData) refs.add(await hash(data.receiptData));
+    }
+    const invs = await store.collection('invoices').get();
+    for (const d of invs.docs) {
+      const data = d.data() || {};
+      invoiceReceiptRefs(data).forEach((r) => refs.add(r));
+      for (const r of Array.isArray(data.receipts) ? data.receipts : []) {
+        if (r && typeof r.dataUrl === 'string' && r.dataUrl) refs.add(await hash(r.dataUrl));
+      }
+    }
+    return refs;
+  }
+
+  // ---- receipt blobs: upload ------------------------------------------------
+  let blobKnown = null; // Set of sha256 present on Drive; listed at most once per cycle
+
+  async function knownBlobs() {
+    if (!blobKnown) {
+      const files = await transport.listFiles({ namePrefix: BLOB_PREFIX });
+      blobKnown = new Set(files.map((f) => parseBlobName(f && f.name)).filter(Boolean));
+    }
+    return blobKnown;
+  }
+
+  async function ensureBlobs(blobs, refs) {
+    const toCheck = new Set([...(blobs ? blobs.keys() : []), ...(refs || [])]);
+    if (!toCheck.size) return;
+    const known = await knownBlobs();
+    for (const sha of toCheck) {
+      if (known.has(sha)) continue;
+      const body = (blobs && blobs.get(sha)) || blobCache.get(sha);
+      if (!body) continue; // a ref this device has no bytes for: its author uploaded it
+      await transport.createFile(blobName(sha), { v: 1, sha256: sha, type: body.type || null, dataUrl: body.dataUrl });
+      known.add(sha);
+    }
+  }
+
+  // ---- receipt blobs: download ----------------------------------------------
+  const fetching = new Map(); // sha -> Promise (one download per hash at a time)
+  const blobMissingAt = new Map(); // sha -> ms when Drive had no valid copy
+  let prefetchTask = null;
+  let prefetchAgain = false;
+
+  function fetchReceipt(sha) {
+    const hit = blobCache.get(sha);
+    if (hit) return Promise.resolve(hit);
+    if (fetching.has(sha)) return fetching.get(sha);
+    const p = (async () => {
+      const name = blobName(sha);
+      const files = (await transport.listFiles({ namePrefix: name })).filter((f) => f.name === name);
+      for (const f of files) {
+        let b;
+        try {
+          b = await transport.readFile(f.id);
+        } catch (e) {
+          if (classifyError(e) === 'not_found') continue;
+          throw e;
+        }
+        if (await verifyBlobFile(b, sha, hash)) {
+          await blobCache.put(b);
+          blobMissingAt.delete(sha);
+          return blobCache.get(sha);
+        }
+        log('warn', 'receipt blob ' + name + ' is not valid; ignored');
+      }
+      blobMissingAt.set(sha, now());
+      return null;
+    })();
+    fetching.set(sha, p);
+    const done = () => { fetching.delete(sha); };
+    p.then(done, done);
+    return p;
+  }
+
+  async function missingReceiptRefs() {
+    const out = [];
+    const snap = await store.collection('expenses').get();
+    snap.docs.forEach((d) => {
+      const data = d.data() || {};
+      const r = receiptRefOf(data);
+      if (!r || data.receiptData || blobCache.has(r) || out.indexOf(r) !== -1) return;
+      const missingAt = blobMissingAt.get(r);
+      if (missingAt !== undefined && now() - missingAt < iv.blobRetryMs) return;
+      out.push(r);
+    });
+    return out;
+  }
+
+  async function runPrefetch() {
+    let fetched = 0;
+    do {
+      prefetchAgain = false;
+      if (!control.isSyncEnabled()) return fetched;
+      const queue = await missingReceiptRefs();
+      if (!queue.length) continue;
+      let stop = false;
+      const worker = async () => {
+        while (!stop && queue.length) {
+          const sha = queue.shift();
+          try {
+            if (await fetchReceipt(sha)) fetched += 1;
+          } catch (e) {
+            stop = true; // offline / rate limit: the next successful pull tries again
+            log('info', 'receipt download paused (' + classifyError(e) + ')', e);
+          }
+        }
+      };
+      const n = Math.max(1, Math.min(iv.blobFetchConcurrency, queue.length));
+      await Promise.all(Array.from({ length: n }, worker));
+    } while (prefetchAgain);
+    return fetched;
+  }
+
+  // Starts the background download of missing receipts (or re-arms a running one).
+  function prefetchReceipts() {
+    if (prefetchTask) { prefetchAgain = true; return prefetchTask; }
+    const task = runPrefetch().catch((e) => { log('warn', 'receipt prefetch failed', e); return 0; });
+    prefetchTask = task;
+    task.then(() => { if (prefetchTask === task) prefetchTask = null; });
+    return task;
   }
 
   async function compact(me, force) {
@@ -657,6 +922,12 @@ export function createSyncEngine(opts = {}) {
   }
 
   let retryDelay = null;
+  const cycleRejected = []; // ops rejected as too large in the running cycle
+
+  // Only an auth error stops the loop; 'op_too_large' is reported but sync goes on.
+  function stoppedByError() {
+    return status.state === 'error' && !(status.lastError && status.lastError.code === 'op_too_large');
+  }
 
   async function execute(kinds) {
     await loadState();
@@ -668,6 +939,7 @@ export function createSyncEngine(opts = {}) {
       return snapshotStatus();
     }
     setState('syncing');
+    blobKnown = null; // blob files are listed at most once per cycle
     const full = kinds.has('sync') || kinds.has('merge') || kinds.has('replace');
     try {
       if (full || kinds.has('pull')) await pull();
@@ -679,9 +951,18 @@ export function createSyncEngine(opts = {}) {
       }
       attempt = 0;
       retryDelay = null;
+      if (full || kinds.has('pull')) prefetchReceipts(); // background: never part of this cycle's result
       status.lastSyncedAt = now();
-      setState('idle', { lastError: null, nextRetryAt: null });
+      if (cycleRejected.length) {
+        const list = cycleRejected.splice(0);
+        const message = list.length + ' change' + (list.length === 1 ? ' is' : 's are') + ' too large to sync (limit ' + iv.maxBatchBytes +
+          ' bytes) and stay on this device only: ' + list.map((r) => r.collection + '/' + r.id).join(', ');
+        setState('error', { lastError: { code: 'op_too_large', message, ops: list.map((r) => Object.assign({}, r)) }, nextRetryAt: null });
+      } else {
+        setState('idle', { lastError: null, nextRetryAt: null });
+      }
     } catch (e) {
+      cycleRejected.length = 0;
       retryDelay = onError(e);
     }
     try { await saveState(); } catch (e) { log('warn', 'could not save sync state', e); }
@@ -740,7 +1021,7 @@ export function createSyncEngine(opts = {}) {
   function schedule() {
     clearLoop();
     if (!started || !control.isSyncEnabled()) return;
-    if (status.state === 'error') return; // auth: wait for syncNow / re-sign-in
+    if (stoppedByError()) return; // auth: wait for syncNow / re-sign-in
     const delay = (status.state === 'backoff' || status.state === 'offline') && retryDelay !== null
       ? retryDelay
       : (visible ? iv.pollVisibleMs : iv.pollHiddenMs);
@@ -750,7 +1031,7 @@ export function createSyncEngine(opts = {}) {
   function onOutboxChange() {
     emit();
     if (!started || !control.isSyncEnabled() || control.outboxSize() === 0) return;
-    if (status.state === 'backoff' || status.state === 'offline' || status.state === 'error') return;
+    if (status.state === 'backoff' || status.state === 'offline' || stoppedByError()) return;
     const t = now();
     if (!pushFirstAt) pushFirstAt = t;
     const wait = Math.max(0, Math.min(iv.pushDebounceMs, pushFirstAt + iv.pushMaxWaitMs - t));
@@ -818,6 +1099,7 @@ export function createSyncEngine(opts = {}) {
       const p = chain.then(async () => {
         await loadState();
         if (!control.isSyncEnabled()) return false;
+        blobKnown = null;
         await compact(await selfId(), true);
         await saveState();
         return true;
@@ -825,9 +1107,30 @@ export function createSyncEngine(opts = {}) {
       chain = p.catch(() => {});
       return p;
     },
-    /** Resolves when every queued cycle has finished. */
+    /** Resolves when every queued cycle (and the background receipt download it started) has finished. */
     whenIdle() {
-      return chain.then(() => snapshotStatus());
+      return chain.then(() => prefetchTask).then(() => snapshotStatus());
+    },
+    /**
+     * Downloads receipt blob <sha256> into the local cache (no-op when cached).
+     * Resolves { sha256, type, dataUrl }, or null when Drive has no valid copy;
+     * rejects on transport errors (offline, auth, ...).
+     */
+    fetchReceipt(sha) {
+      return fetchReceipt(sha);
+    },
+    /** Starts the background download of every missing receipt; resolves the number fetched. */
+    prefetchReceipts() {
+      return prefetchReceipts();
+    },
+    /** What src/lib/receipts.js resolves receiptRefs with: setReceiptSource(engine.receiptSource()). */
+    receiptSource() {
+      return { get: (sha) => blobCache.get(sha), fetch: (sha) => fetchReceipt(sha) };
+    },
+    /** Ops dropped as too large to sync ([{ opId, collection, id, hlc, bytes, reason, at }], last 100). */
+    async rejectedOps() {
+      await loadState();
+      return clone(st.rejectedOps || []);
     },
     /** A copy of the engine bookkeeping (diagnostics and tests). */
     async debugState() {

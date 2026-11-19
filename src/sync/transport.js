@@ -33,7 +33,8 @@
  *           with namePrefix only files whose name starts with it.
  * @property {(fileId: string) => Promise<any>} readFile
  *           The file content parsed as JSON. Missing file -> DriveError code 'not_found'.
- *           (Receipt blobs, feature 6, get their own byte methods.)
+ *           (Receipt blobs, feature 6, are JSON files too: blob-<sha256>.json
+ *           { v:1, sha256, type, dataUrl }, so no byte methods are needed.)
  * @property {(name: string, json: any) => Promise<{ id: string, name: string }>} createFile
  *           Creates a NEW file (never overwrites; a duplicate name gives a second file).
  * @property {(fileId: string, json: any) => Promise<{ id: string }>} updateFile
