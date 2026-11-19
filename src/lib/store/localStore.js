@@ -37,23 +37,25 @@ function idbGetAll(idb) {
   });
 }
 
-function idbPut(idb, record) {
+// One readwrite transaction for a group of writes, so a doc write and its
+// sync bookkeeping (outbox op, tombstone) land together or not at all.
+// writes: [{ path, data }] where data === null means delete.
+function idbCommit(idb, writes) {
   return new Promise((resolve, reject) => {
     const tx = idb.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(record);
+    const os = tx.objectStore(STORE);
+    writes.forEach((w) => {
+      if (w.data === null) os.delete(w.path);
+      else os.put({ path: w.path, data: w.data });
+    });
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
-function idbDelete(idb, path) {
-  return new Promise((resolve, reject) => {
-    const tx = idb.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).delete(path);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
+/** Symbol key of the store's internal seam ({ setWriteHook, peek, list, commit }); used only by src/sync. */
+export const STORE_INTERNALS = Symbol('billable.store.internals');
 
 function uid() {
   return 'id_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -113,27 +115,52 @@ export async function createLocalStore(options = {}) {
   function notify(path) {
     (listeners[path] || []).forEach((fn) => fn());
   }
-  function persist(path, id, data) {
-    return idbPut(idb, { path: path + '/' + id, data });
+
+  /**
+   * Raw atomic write, no stamping and no write hook. writes: [{ collection, id, data }]
+   * with data === null meaning delete. The mirror changes synchronously (call
+   * order), IndexedDB in one transaction, then each touched collection is
+   * notified once, in first-touched order.
+   */
+  function commit(writes) {
+    const paths = [];
+    writes.forEach((w) => {
+      store[w.collection] = store[w.collection] || {};
+      if (w.data === null) delete store[w.collection][w.id];
+      else store[w.collection][w.id] = w.data;
+      if (paths.indexOf(w.collection) === -1) paths.push(w.collection);
+    });
+    const rows = writes.map((w) => ({ path: w.collection + '/' + w.id, data: w.data }));
+    return idbCommit(idb, rows).then(() => paths.forEach(notify));
   }
-  function removePersisted(path, id) {
-    return idbDelete(idb, path + '/' + id);
+
+  // Optional internal hook (installed by src/sync/syncStore.js). Called
+  // synchronously for every public write with { collection, id, data, prev }
+  // (data === null for a delete); returns { data, extra } where `data`
+  // replaces what is stored and `extra` are more raw writes for the same
+  // transaction. No hook = the plain behavior.
+  let writeHook = null;
+  function writeDoc(path, id, data) {
+    let writes = [{ collection: path, id, data }];
+    if (writeHook) {
+      const prev = store[path] ? store[path][id] : undefined;
+      const r = writeHook({ collection: path, id, data, prev });
+      writes = [{ collection: path, id, data: r.data }].concat(r.extra || []);
+    }
+    return commit(writes);
   }
 
   function docRef(path, id) {
     store[path] = store[path] || {};
     function del() {
-      delete store[path][id];
-      return removePersisted(path, id).then(() => notify(path));
+      return writeDoc(path, id, null);
     }
     return {
       set(data) {
-        store[path][id] = stampWrite(data, now());
-        return persist(path, id, store[path][id]).then(() => notify(path));
+        return writeDoc(path, id, stampWrite(data, now()));
       },
       update(patch) {
-        store[path][id] = Object.assign({}, store[path][id] || {}, patch, { updatedAt: now() });
-        return persist(path, id, store[path][id]).then(() => notify(path));
+        return writeDoc(path, id, Object.assign({}, store[path][id] || {}, patch, { updatedAt: now() }));
       },
       delete: del,
       // Alias of delete(); call sites use remove() so a later soft delete stays inside the data layer.
@@ -195,11 +222,7 @@ export async function createLocalStore(options = {}) {
     return {
       add(data) {
         const id = uid();
-        store[path][id] = stampAdd(data, now());
-        return persist(path, id, store[path][id]).then(() => {
-          notify(path);
-          return { id };
-        });
+        return writeDoc(path, id, stampAdd(data, now())).then(() => ({ id }));
       },
       doc(id) {
         return docRef(path, id);
@@ -232,7 +255,7 @@ export async function createLocalStore(options = {}) {
     };
   }
 
-  return {
+  const api = {
     collection: collectionRef,
     doc(fullPath) {
       const parts = fullPath.split('/');
@@ -241,4 +264,18 @@ export async function createLocalStore(options = {}) {
       return docRef(cpath, id);
     }
   };
+  // Internal seam for the sync wrapper; a symbol key, so it is not part of the
+  // Firestore-shaped API and screens never see it.
+  Object.defineProperty(api, STORE_INTERNALS, {
+    value: {
+      setWriteHook(fn) { writeHook = fn || null; },
+      peek(collection, id) { return store[collection] ? store[collection][id] : undefined; },
+      list(collection) {
+        const c = store[collection] || {};
+        return Object.keys(c).map((id) => ({ id, data: c[id] }));
+      },
+      commit
+    }
+  });
+  return api;
 }
