@@ -1,0 +1,808 @@
+{
+  "suite": "wire",
+  "protocol": 1,
+  "description": "Receipt wire substitution, blob hashing and blob file format (protocol-v1.md section 7).",
+  "vectors": [
+    {
+      "name": "sha256-of-data-url-string",
+      "description": "The blob hash is the lowercase hex SHA-256 of the data URL STRING encoded as UTF-8 (not of the decoded image bytes).",
+      "initial": null,
+      "steps": [
+        {
+          "do": "sha256",
+          "input": "data:image/png;base64,iVBORw0KGgo=",
+          "expect": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8"
+        },
+        {
+          "do": "sha256",
+          "input": "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+          "expect": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905"
+        },
+        {
+          "do": "sha256",
+          "input": "data:text/plain;charset=utf-8,café €",
+          "expect": "0e9c5485b7fc142b9b84a9a063b1339bda926bf3b1ffd95bf8af4ddda17e5ba3"
+        },
+        {
+          "do": "sha256",
+          "input": "data:application/pdf;base64,JVBERi0xLjQ=",
+          "expect": "e0f155fc6f34676b7ccfc0ab31b9e5ac4dbbe9d71f62ccdd80376521509867b5"
+        },
+        {
+          "do": "sha256",
+          "input": "",
+          "expect": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "name": "wire-expense-with-receipt",
+      "description": "An expense put with inline receiptData goes out with receiptData removed and receiptRef = sha256(receiptData); receiptType/W/H stay. The blob file to upload is returned.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1,
+              "receiptData": "data:image/png;base64,iVBORw0KGgo=",
+              "receiptType": "image/png",
+              "receiptW": 1,
+              "receiptH": 1
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o1",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "expenses",
+              "id": "x1",
+              "kind": "put",
+              "data": {
+                "clientId": "c1",
+                "title": "Paper",
+                "amount": 10,
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1,
+                "receiptRef": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+                "receiptType": "image/png",
+                "receiptW": 1,
+                "receiptH": 1
+              }
+            },
+            "blobs": [
+              {
+                "v": 1,
+                "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+                "type": "image/png",
+                "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "wire-expense-receipt-removed",
+      "description": "An expense put whose receiptData is null or \"\" (receipt removed) goes out with receiptRef: null and no blob.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1,
+              "receiptData": null,
+              "receiptType": null
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o1",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "expenses",
+              "id": "x1",
+              "kind": "put",
+              "data": {
+                "clientId": "c1",
+                "title": "Paper",
+                "amount": 10,
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1,
+                "receiptRef": null,
+                "receiptType": null
+              }
+            },
+            "blobs": []
+          }
+        },
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1,
+              "receiptData": ""
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o1",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "expenses",
+              "id": "x1",
+              "kind": "put",
+              "data": {
+                "clientId": "c1",
+                "title": "Paper",
+                "amount": 10,
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1,
+                "receiptRef": null
+              }
+            },
+            "blobs": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "wire-expense-untouched",
+      "description": "An expense put WITHOUT a receiptData key (e.g. a record that only has a receiptRef, as received from Drive) goes out unchanged; so does an expense delete.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1,
+              "receiptRef": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+              "receiptType": "image/jpeg"
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o1",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "expenses",
+              "id": "x1",
+              "kind": "put",
+              "data": {
+                "clientId": "c1",
+                "title": "Paper",
+                "amount": 10,
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1,
+                "receiptRef": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+                "receiptType": "image/jpeg"
+              }
+            },
+            "blobs": []
+          }
+        },
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o1",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "expenses",
+              "id": "x1",
+              "kind": "put",
+              "data": {
+                "clientId": "c1",
+                "title": "Paper",
+                "amount": 10,
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1
+              }
+            },
+            "blobs": []
+          }
+        },
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o3",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "delete"
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o3",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "expenses",
+              "id": "x1",
+              "kind": "delete"
+            },
+            "blobs": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "wire-other-collections-untouched",
+      "description": "Only expenses (receiptData) and invoices (receipts[].dataUrl) are rewritten; a receiptData field on any other collection is sent as is.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o4",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Acme",
+              "receiptData": "data:image/png;base64,iVBORw0KGgo="
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o4",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "clients",
+              "id": "c1",
+              "kind": "put",
+              "data": {
+                "name": "Acme",
+                "receiptData": "data:image/png;base64,iVBORw0KGgo="
+              }
+            },
+            "blobs": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "wire-invoice-receipts",
+      "description": "Invoice receipts[] entries with a non-empty dataUrl become { ...entry without dataUrl, ref: sha256(dataUrl) }; entries with only a ref, an empty dataUrl or null pass through unchanged. One blob per distinct hash, in first-seen order.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o2",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "invoices",
+            "id": "i1",
+            "kind": "put",
+            "data": {
+              "number": 7,
+              "total": 100,
+              "receipts": [
+                {
+                  "title": "Paper",
+                  "dataUrl": "data:image/png;base64,iVBORw0KGgo=",
+                  "type": "image/png",
+                  "width": 1,
+                  "height": 1
+                },
+                {
+                  "title": "Ink",
+                  "ref": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+                  "type": "image/jpeg",
+                  "width": 2,
+                  "height": 2
+                },
+                {
+                  "title": "Paper again",
+                  "dataUrl": "data:image/png;base64,iVBORw0KGgo=",
+                  "type": "image/png",
+                  "width": 1,
+                  "height": 1
+                },
+                {
+                  "title": "Contract",
+                  "dataUrl": "data:application/pdf;base64,JVBERi0xLjQ=",
+                  "type": "application/pdf",
+                  "width": 0,
+                  "height": 0
+                },
+                {
+                  "title": "Blank",
+                  "dataUrl": "",
+                  "type": null
+                },
+                null
+              ],
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o2",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "invoices",
+              "id": "i1",
+              "kind": "put",
+              "data": {
+                "number": 7,
+                "total": 100,
+                "receipts": [
+                  {
+                    "title": "Paper",
+                    "ref": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+                    "type": "image/png",
+                    "width": 1,
+                    "height": 1
+                  },
+                  {
+                    "title": "Ink",
+                    "ref": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+                    "type": "image/jpeg",
+                    "width": 2,
+                    "height": 2
+                  },
+                  {
+                    "title": "Paper again",
+                    "ref": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+                    "type": "image/png",
+                    "width": 1,
+                    "height": 1
+                  },
+                  {
+                    "title": "Contract",
+                    "ref": "e0f155fc6f34676b7ccfc0ab31b9e5ac4dbbe9d71f62ccdd80376521509867b5",
+                    "type": "application/pdf",
+                    "width": 0,
+                    "height": 0
+                  },
+                  {
+                    "title": "Blank",
+                    "dataUrl": "",
+                    "type": null
+                  },
+                  null
+                ],
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1
+              }
+            },
+            "blobs": [
+              {
+                "v": 1,
+                "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+                "type": "image/png",
+                "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+              },
+              {
+                "v": 1,
+                "sha256": "e0f155fc6f34676b7ccfc0ab31b9e5ac4dbbe9d71f62ccdd80376521509867b5",
+                "type": "application/pdf",
+                "dataUrl": "data:application/pdf;base64,JVBERi0xLjQ="
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "wire-invoice-without-inline-receipts",
+      "description": "An invoice whose receipts[] has no inline dataUrl (or that has no receipts) goes out unchanged.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o2",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "invoices",
+            "id": "i1",
+            "kind": "put",
+            "data": {
+              "number": 7,
+              "total": 100,
+              "receipts": [
+                {
+                  "title": "Ink",
+                  "ref": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+                  "type": "image/jpeg",
+                  "width": 2,
+                  "height": 2
+                }
+              ],
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o2",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "invoices",
+              "id": "i1",
+              "kind": "put",
+              "data": {
+                "number": 7,
+                "total": 100,
+                "receipts": [
+                  {
+                    "title": "Ink",
+                    "ref": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+                    "type": "image/jpeg",
+                    "width": 2,
+                    "height": 2
+                  }
+                ],
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1
+              }
+            },
+            "blobs": []
+          }
+        },
+        {
+          "do": "toWireOp",
+          "input": {
+            "v": 1,
+            "opId": "o2",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "invoices",
+            "id": "i1",
+            "kind": "put",
+            "data": {
+              "number": 7,
+              "total": 100,
+              "receipts": [],
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          "expect": {
+            "op": {
+              "v": 1,
+              "opId": "o2",
+              "deviceId": "aaaaaaaaaaaaaaaa",
+              "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "collection": "invoices",
+              "id": "i1",
+              "kind": "put",
+              "data": {
+                "number": 7,
+                "total": 100,
+                "receipts": [],
+                "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "schemaVersion": 1
+              }
+            },
+            "blobs": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "wire-op-refs",
+      "description": "The blob refs a wire op points at: expense receiptRef (when a valid sha256), invoice receipts[].ref (distinct, in order). Deletes and other collections have none.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "opRefs",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1,
+              "receiptRef": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8"
+            }
+          },
+          "expect": [
+            "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8"
+          ]
+        },
+        {
+          "do": "opRefs",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1,
+              "receiptRef": null
+            }
+          },
+          "expect": []
+        },
+        {
+          "do": "opRefs",
+          "input": {
+            "v": 1,
+            "opId": "o1",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "title": "Paper",
+              "amount": 10,
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1,
+              "receiptRef": "NOT-A-HASH"
+            }
+          },
+          "expect": []
+        },
+        {
+          "do": "opRefs",
+          "input": {
+            "v": 1,
+            "opId": "o2",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "invoices",
+            "id": "i1",
+            "kind": "put",
+            "data": {
+              "number": 7,
+              "total": 100,
+              "receipts": [
+                {
+                  "ref": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905"
+                },
+                {
+                  "ref": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8"
+                },
+                {
+                  "ref": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905"
+                },
+                {
+                  "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+                }
+              ],
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          "expect": [
+            "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+            "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8"
+          ]
+        },
+        {
+          "do": "opRefs",
+          "input": {
+            "v": 1,
+            "opId": "o3",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "delete"
+          },
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "blob-file-format",
+      "description": "blob-<sha256>.json content is { v: 1, sha256, type, dataUrl }; a non-string type is written as null.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "makeBlobFile",
+          "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+          "type": "image/png",
+          "dataUrl": "data:image/png;base64,iVBORw0KGgo=",
+          "expect": {
+            "v": 1,
+            "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+            "type": "image/png",
+            "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+          }
+        },
+        {
+          "do": "makeBlobFile",
+          "sha256": "e0f155fc6f34676b7ccfc0ab31b9e5ac4dbbe9d71f62ccdd80376521509867b5",
+          "type": null,
+          "dataUrl": "data:application/pdf;base64,JVBERi0xLjQ=",
+          "expect": {
+            "v": 1,
+            "sha256": "e0f155fc6f34676b7ccfc0ab31b9e5ac4dbbe9d71f62ccdd80376521509867b5",
+            "type": null,
+            "dataUrl": "data:application/pdf;base64,JVBERi0xLjQ="
+          }
+        },
+        {
+          "do": "makeBlobFile",
+          "sha256": "e0f155fc6f34676b7ccfc0ab31b9e5ac4dbbe9d71f62ccdd80376521509867b5",
+          "type": 7,
+          "dataUrl": "data:application/pdf;base64,JVBERi0xLjQ=",
+          "expect": {
+            "v": 1,
+            "sha256": "e0f155fc6f34676b7ccfc0ab31b9e5ac4dbbe9d71f62ccdd80376521509867b5",
+            "type": null,
+            "dataUrl": "data:application/pdf;base64,JVBERi0xLjQ="
+          }
+        }
+      ]
+    },
+    {
+      "name": "blob-file-verification",
+      "description": "A downloaded blob is accepted only if v is 1, sha256 is 64 lowercase hex chars equal to the requested hash, dataUrl is a string starting with \"data:\" and sha256(dataUrl) equals the hash.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "verifyBlobFile",
+          "file": {
+            "v": 1,
+            "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+            "type": "image/png",
+            "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+          },
+          "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+          "expect": true
+        },
+        {
+          "do": "verifyBlobFile",
+          "file": {
+            "v": 1,
+            "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+            "type": "image/png",
+            "dataUrl": "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
+          },
+          "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+          "expect": false
+        },
+        {
+          "do": "verifyBlobFile",
+          "file": {
+            "v": 1,
+            "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+            "type": "image/png",
+            "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+          },
+          "sha256": "d4fcbb6f165bc07c7cfaff67f0f8a81ced3a705c7803e05402573c1f96706905",
+          "expect": false
+        },
+        {
+          "do": "verifyBlobFile",
+          "file": {
+            "v": 2,
+            "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+            "type": "image/png",
+            "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+          },
+          "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+          "expect": false
+        },
+        {
+          "do": "verifyBlobFile",
+          "file": {
+            "v": 1,
+            "sha256": "E1E10747C2374F621AA59FEFEDE6EF99DC6ACDB41B267AB4AF408D5529F89EA8",
+            "type": "image/png",
+            "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+          },
+          "sha256": "E1E10747C2374F621AA59FEFEDE6EF99DC6ACDB41B267AB4AF408D5529F89EA8",
+          "expect": false
+        },
+        {
+          "do": "verifyBlobFile",
+          "file": {
+            "v": 1,
+            "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+            "type": null,
+            "dataUrl": "x"
+          },
+          "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "expect": false
+        },
+        {
+          "do": "verifyBlobFile",
+          "file": null,
+          "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+          "expect": false
+        }
+      ]
+    }
+  ]
+}

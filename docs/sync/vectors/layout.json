@@ -1,0 +1,529 @@
+{
+  "suite": "layout",
+  "protocol": 1,
+  "description": "Drive file names, listing classification, covers vectors, backoff and envelope checks (protocol-v1.md sections 8, 10, 11, 13).",
+  "vectors": [
+    {
+      "name": "file-names-build",
+      "description": "File names: ops-<deviceId>-<seq>.json (seq in plain decimal, no padding), snapshot-<n>.json, device-<deviceId>.json, blob-<sha256>.json.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "batchName",
+          "deviceId": "aaaaaaaaaaaaaaaa",
+          "seq": 1,
+          "expect": "ops-aaaaaaaaaaaaaaaa-1.json"
+        },
+        {
+          "do": "batchName",
+          "deviceId": "aaaaaaaaaaaaaaaa",
+          "seq": 120,
+          "expect": "ops-aaaaaaaaaaaaaaaa-120.json"
+        },
+        {
+          "do": "snapshotName",
+          "n": 3,
+          "expect": "snapshot-3.json"
+        },
+        {
+          "do": "deviceFileName",
+          "deviceId": "bbbbbbbbbbbbbbbb",
+          "expect": "device-bbbbbbbbbbbbbbbb.json"
+        },
+        {
+          "do": "blobName",
+          "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+          "expect": "blob-e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8.json"
+        }
+      ]
+    },
+    {
+      "name": "file-names-parse-batch",
+      "description": "Batch file names. seq must be an integer >= 1; the deviceId is everything between \"ops-\" and the last \"-<digits>.json\".",
+      "initial": null,
+      "steps": [
+        {
+          "do": "parseFileName",
+          "input": "ops-aaaaaaaaaaaaaaaa-12.json",
+          "expect": {
+            "type": "batch",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "seq": 12
+          }
+        },
+        {
+          "do": "parseFileName",
+          "input": "ops-aaaaaaaaaaaaaaaa-007.json",
+          "expect": {
+            "type": "batch",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "seq": 7
+          }
+        },
+        {
+          "do": "parseFileName",
+          "input": "ops-dev-1-3.json",
+          "expect": {
+            "type": "batch",
+            "deviceId": "dev-1",
+            "seq": 3
+          }
+        },
+        {
+          "do": "parseFileName",
+          "input": "ops-aaaaaaaaaaaaaaaa-0.json",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "ops-aaaaaaaaaaaaaaaa-x.json",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "ops-aaaaaaaaaaaaaaaa.json",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "ops-aaaaaaaaaaaaaaaa-1.json.tmp",
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "file-names-parse-snapshot-device",
+      "description": "Snapshot names need n >= 1; device file names carry the deviceId.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "parseFileName",
+          "input": "snapshot-1.json",
+          "expect": {
+            "type": "snapshot",
+            "n": 1
+          }
+        },
+        {
+          "do": "parseFileName",
+          "input": "snapshot-42.json",
+          "expect": {
+            "type": "snapshot",
+            "n": 42
+          }
+        },
+        {
+          "do": "parseFileName",
+          "input": "snapshot-0.json",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "snapshot-a.json",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "device-bbbbbbbbbbbbbbbb.json",
+          "expect": {
+            "type": "device",
+            "deviceId": "bbbbbbbbbbbbbbbb"
+          }
+        }
+      ]
+    },
+    {
+      "name": "file-names-parse-blob-and-others",
+      "description": "Any name starting with \"blob-\" is classified as a blob (never an op file); parseBlobName only accepts blob-<64 lowercase hex>.json. Every other name is ignored (null).",
+      "initial": null,
+      "steps": [
+        {
+          "do": "parseFileName",
+          "input": "blob-e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8.json",
+          "expect": {
+            "type": "blob"
+          }
+        },
+        {
+          "do": "parseFileName",
+          "input": "blob-anything",
+          "expect": {
+            "type": "blob"
+          }
+        },
+        {
+          "do": "parseBlobName",
+          "input": "blob-e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8.json",
+          "expect": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8"
+        },
+        {
+          "do": "parseBlobName",
+          "input": "blob-E1E10747C2374F621AA59FEFEDE6EF99DC6ACDB41B267AB4AF408D5529F89EA8.json",
+          "expect": null
+        },
+        {
+          "do": "parseBlobName",
+          "input": "blob-1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8.json",
+          "expect": null
+        },
+        {
+          "do": "parseBlobName",
+          "input": "blob-e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "notes.txt",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "Ops-aaaaaaaaaaaaaaaa-1.json",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": "",
+          "expect": null
+        },
+        {
+          "do": "parseFileName",
+          "input": null,
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "classify-files-order",
+      "description": "A listing is split into batches sorted by (deviceId, seq numerically), snapshots sorted by n descending then modifiedTime descending then id ascending (the first is \"the newest\"), and device files. Blobs and unknown names are left out.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "classifyFiles",
+          "input": [
+            {
+              "id": "1",
+              "name": "ops-bbbbbbbbbbbbbbbb-2.json",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "2",
+              "name": "ops-aaaaaaaaaaaaaaaa-10.json",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "3",
+              "name": "ops-aaaaaaaaaaaaaaaa-9.json",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "4",
+              "name": "snapshot-2.json",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "5",
+              "name": "snapshot-3.json",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "6",
+              "name": "snapshot-3.json",
+              "modifiedTime": "2025-11-19T11:00:01.000Z"
+            },
+            {
+              "id": "7",
+              "name": "snapshot-3.json",
+              "modifiedTime": "2025-11-19T11:00:01.000Z"
+            },
+            {
+              "id": "8",
+              "name": "device-aaaaaaaaaaaaaaaa.json",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "9",
+              "name": "blob-e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8.json",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "10",
+              "name": "readme.txt",
+              "modifiedTime": "2025-11-19T11:00:00.000Z"
+            }
+          ],
+          "expect": {
+            "batches": [
+              {
+                "id": "3",
+                "deviceId": "aaaaaaaaaaaaaaaa",
+                "seq": 9
+              },
+              {
+                "id": "2",
+                "deviceId": "aaaaaaaaaaaaaaaa",
+                "seq": 10
+              },
+              {
+                "id": "1",
+                "deviceId": "bbbbbbbbbbbbbbbb",
+                "seq": 2
+              }
+            ],
+            "snapshots": [
+              {
+                "id": "6",
+                "n": 3
+              },
+              {
+                "id": "7",
+                "n": 3
+              },
+              {
+                "id": "5",
+                "n": 3
+              },
+              {
+                "id": "4",
+                "n": 2
+              }
+            ],
+            "devices": [
+              {
+                "id": "8",
+                "deviceId": "aaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "covers-vectors",
+      "description": "minCovers: componentwise minimum of several snapshots' covers (a device missing from a map counts as 0). vectorCovers(have, need): every device in need has have[d] >= need[d] (missing counts as 0).",
+      "initial": null,
+      "steps": [
+        {
+          "do": "minCovers",
+          "input": [
+            {
+              "aaaaaaaaaaaaaaaa": 5,
+              "bbbbbbbbbbbbbbbb": 3
+            },
+            {
+              "aaaaaaaaaaaaaaaa": 4,
+              "bbbbbbbbbbbbbbbb": 7,
+              "cccccccccccccccc": 1
+            }
+          ],
+          "expect": {
+            "aaaaaaaaaaaaaaaa": 4,
+            "bbbbbbbbbbbbbbbb": 3,
+            "cccccccccccccccc": 0
+          }
+        },
+        {
+          "do": "minCovers",
+          "input": [
+            {
+              "aaaaaaaaaaaaaaaa": 5
+            }
+          ],
+          "expect": {
+            "aaaaaaaaaaaaaaaa": 5
+          }
+        },
+        {
+          "do": "minCovers",
+          "input": [],
+          "expect": {}
+        },
+        {
+          "do": "vectorCovers",
+          "have": {
+            "aaaaaaaaaaaaaaaa": 5,
+            "bbbbbbbbbbbbbbbb": 3
+          },
+          "need": {
+            "aaaaaaaaaaaaaaaa": 5,
+            "bbbbbbbbbbbbbbbb": 2
+          },
+          "expect": true
+        },
+        {
+          "do": "vectorCovers",
+          "have": {
+            "aaaaaaaaaaaaaaaa": 5
+          },
+          "need": {
+            "aaaaaaaaaaaaaaaa": 5,
+            "bbbbbbbbbbbbbbbb": 1
+          },
+          "expect": false
+        },
+        {
+          "do": "vectorCovers",
+          "have": {
+            "aaaaaaaaaaaaaaaa": 5
+          },
+          "need": {
+            "bbbbbbbbbbbbbbbb": 0
+          },
+          "expect": true
+        },
+        {
+          "do": "vectorCovers",
+          "have": {},
+          "need": {},
+          "expect": true
+        }
+      ]
+    },
+    {
+      "name": "backoff-delay",
+      "description": "Retry delay for attempt k (>= 1): cap = min(maxMs, baseMs * 2^(k-1)); delay = round(cap/2 + cap/2 * r) with r in [0,1). Defaults baseMs 5000, maxMs 300000.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "backoffDelay",
+          "attempt": 1,
+          "random": 0,
+          "expect": 2500
+        },
+        {
+          "do": "backoffDelay",
+          "attempt": 1,
+          "random": 0.5,
+          "expect": 3750
+        },
+        {
+          "do": "backoffDelay",
+          "attempt": 2,
+          "random": 0,
+          "expect": 5000
+        },
+        {
+          "do": "backoffDelay",
+          "attempt": 3,
+          "random": 0.999,
+          "expect": 19990
+        },
+        {
+          "do": "backoffDelay",
+          "attempt": 7,
+          "random": 0,
+          "expect": 150000
+        },
+        {
+          "do": "backoffDelay",
+          "attempt": 8,
+          "random": 0,
+          "expect": 150000
+        },
+        {
+          "do": "backoffDelay",
+          "attempt": 50,
+          "random": 0.5,
+          "expect": 225000
+        },
+        {
+          "do": "backoffDelay",
+          "attempt": 0,
+          "random": 0,
+          "expect": 2500
+        }
+      ]
+    },
+    {
+      "name": "envelope-shape-checks",
+      "description": "Envelope checks done before applying a file: a batch needs v === 1 and an ops array; a snapshot also needs a covers object whose values are integers >= 0.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "isBatch",
+          "input": {
+            "v": 1,
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "seq": 1,
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "ops": []
+          },
+          "expect": true
+        },
+        {
+          "do": "isBatch",
+          "input": {
+            "v": 2,
+            "ops": []
+          },
+          "expect": false
+        },
+        {
+          "do": "isBatch",
+          "input": {
+            "v": 1
+          },
+          "expect": false
+        },
+        {
+          "do": "isSnapshot",
+          "input": {
+            "v": 1,
+            "n": 1,
+            "createdBy": "aaaaaaaaaaaaaaaa",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "covers": {
+              "aaaaaaaaaaaaaaaa": 3,
+              "bbbbbbbbbbbbbbbb": 0
+            },
+            "ops": []
+          },
+          "expect": true
+        },
+        {
+          "do": "isSnapshot",
+          "input": {
+            "v": 1,
+            "n": 1,
+            "covers": {
+              "aaaaaaaaaaaaaaaa": -1
+            },
+            "ops": []
+          },
+          "expect": false
+        },
+        {
+          "do": "isSnapshot",
+          "input": {
+            "v": 1,
+            "n": 1,
+            "covers": {
+              "aaaaaaaaaaaaaaaa": 1.5
+            },
+            "ops": []
+          },
+          "expect": false
+        },
+        {
+          "do": "isSnapshot",
+          "input": {
+            "v": 1,
+            "n": 1,
+            "covers": [],
+            "ops": []
+          },
+          "expect": false
+        },
+        {
+          "do": "isSnapshot",
+          "input": {
+            "v": 1,
+            "n": 1,
+            "ops": []
+          },
+          "expect": false
+        }
+      ]
+    }
+  ]
+}

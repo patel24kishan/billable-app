@@ -1,0 +1,2156 @@
+{
+  "suite": "merge",
+  "protocol": 1,
+  "description": "Local store behaviour: change capture, last-writer-wins merge, tombstones, local-only paths, bootstrap (protocol-v1.md sections 3, 5, 6, 12).",
+  "vectors": [
+    {
+      "name": "local-put-new-doc",
+      "description": "A local write of a new synced doc: hlc = tick(), the stored doc gets _hlc and schemaVersion, one put op (full doc) goes to the outbox.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Acme",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Acme",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Acme",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "local-writes-same-millisecond",
+      "description": "Several local writes in one millisecond: new docs tick, overwriting/deleting an existing doc receives its _hlc; a delete records a tombstone and a delete op without data. Outbox keeps write order.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "One",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c2",
+          "data": {
+            "name": "Two",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localDelete",
+          "at": 1763550000000,
+          "path": "clients/c1"
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c2": {
+            "name": "Two",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+          }
+        ],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "One",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c2",
+            "kind": "put",
+            "data": {
+              "name": "Two",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000002-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "delete"
+          }
+        ],
+        "clock": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "remote-put-applies",
+      "description": "A remote put for an unknown doc is applied (result true), stored as op.data with _hlc = op.hlc, and is NOT written to the outbox. The clock receives op.hlc.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Remote",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Remote",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "lww-put-then-newer-put",
+      "description": "Two remote puts, older first: both apply; the newer wins.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550000000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "X",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550001000-000000-cccccccccccccccc",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Y",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763550001000-000000-cccccccccccccccc",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Y",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763550001000-000000-cccccccccccccccc",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "lww-put-then-older-put",
+      "description": "The same two puts, newer first: the older one loses (result false, nothing changes); the final state equals the other order. A losing op still advances the clock.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550001000-000000-cccccccccccccccc",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Y",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763550001000-000000-cccccccccccccccc",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550000000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "X",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Y",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763550001000-000000-cccccccccccccccc",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550001000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "lww-tie-broken-by-device-id-order-1",
+      "description": "Same wall and counter from two devices: the larger deviceId (string order) wins. Larger first: the smaller loses.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550000000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550000000-000000-cccccccccccccccc",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "From C",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-cccccccccccccccc",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550000000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "From B",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "From C",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-cccccccccccccccc",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "lww-tie-broken-by-device-id-order-2",
+      "description": "The same tie in the other order: the larger deviceId still wins; final state identical.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550000000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "From B",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550000000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550000000-000000-cccccccccccccccc",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "From C",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-cccccccccccccccc",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "From C",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-cccccccccccccccc",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "idempotent-reapply",
+      "description": "Applying the same op twice (at-least-once delivery) changes nothing the second time (equal hlc = same op): result false.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "P",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "P",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763550002000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550002000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "delete"
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763550002000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550002000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "delete"
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763550002000-000000-bbbbbbbbbbbbbbbb"
+          }
+        ],
+        "outbox": [],
+        "clock": "1763550002000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "delete-of-unknown-doc-blocks-older-put",
+      "description": "A remote delete for a doc this device never had still records a tombstone (result true); a put older than the delete then loses, so the doc is never resurrected.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763550002000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550002000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "delete"
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550001000-000000-cccccccccccccccc",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "put",
+            "data": {
+              "title": "Paper",
+              "amount": 10,
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763550001000-000000-cccccccccccccccc",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "expenses",
+            "id": "x1",
+            "hlc": "1763550002000-000000-bbbbbbbbbbbbbbbb"
+          }
+        ],
+        "outbox": [],
+        "clock": "1763550002000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "delete-removes-existing-doc",
+      "description": "A newer remote delete removes the local doc and records the tombstone.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c1": {
+            "name": "Acme",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763550001000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550001000-000000-cccccccccccccccc",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "delete"
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763550001000-000000-cccccccccccccccc"
+          }
+        ],
+        "outbox": [],
+        "clock": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "older-delete-loses-to-doc",
+      "description": "A remote delete older than the local doc loses: the doc stays, no tombstone.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c1": {
+            "name": "Acme",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763550000000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550000000-000000-cccccccccccccccc",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "delete"
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Acme",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550001000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "put-newer-than-delete-recreates",
+      "description": "A put newer than the tombstone re-creates the doc and removes the tombstone.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550002000-000000-c",
+            "deviceId": "cccccccccccccccc",
+            "hlc": "1763550002000-000000-cccccccccccccccc",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Back",
+              "createdAt": "2025-11-19T11:00:02.000Z",
+              "updatedAt": "2025-11-19T11:00:02.000Z",
+              "_hlc": "1763550002000-000000-cccccccccccccccc",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Back",
+            "createdAt": "2025-11-19T11:00:02.000Z",
+            "updatedAt": "2025-11-19T11:00:02.000Z",
+            "_hlc": "1763550002000-000000-cccccccccccccccc",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550002000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "put-equal-to-tombstone-ignored",
+      "description": "A put whose hlc equals the tombstone hlc is not newer: ignored (result false).",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Same",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb"
+          }
+        ],
+        "outbox": [],
+        "clock": "1763550001000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "local-write-beats-remote-doc-ahead-in-time",
+      "description": "A remote doc stamped 1 h ahead of this device's wall clock (within the 24 h limit). Editing and deleting such docs locally still produces higher clocks (receive of the doc's clock), so the local change wins everywhere. The clock is first initialised by receiving the highest stored clock.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c1": {
+            "name": "Ahead",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763553600000-000004-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          },
+          "clients/c2": {
+            "name": "Ahead too",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763553600000-000001-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Edited",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localDelete",
+          "at": 1763550000000,
+          "path": "clients/c2"
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Edited",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763553600000-000006-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c2",
+            "hlc": "1763553600000-000007-aaaaaaaaaaaaaaaa"
+          }
+        ],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763553600000-000006-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Edited",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763553600000-000006-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763553600000-000007-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c2",
+            "kind": "delete"
+          }
+        ],
+        "clock": "1763553600000-000007-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "local-write-after-remote-delete",
+      "description": "Re-creating a doc locally after a remote delete: hlc = receive(tombstone hlc) > tombstone; the put removes the tombstone.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c1",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Again",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Again",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000002-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550001000-000002-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Again",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000002-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550001000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "clock-restart-from-own-last-value",
+      "description": "On start the clock continues from the highest clock this device itself issued (found in stored docs/tombstones/outbox), even when the wall clock is now behind it; other devices' lower clocks do not move it.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c1": {
+            "name": "Mine",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550005000-000003-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c2": {
+            "name": "Theirs",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000009-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c3",
+          "data": {
+            "name": "New",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Mine",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550005000-000003-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c2": {
+            "name": "Theirs",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000009-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          },
+          "clients/c3": {
+            "name": "New",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550005000-000004-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550005000-000004-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c3",
+            "kind": "put",
+            "data": {
+              "name": "New",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550005000-000004-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550005000-000004-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "local-only-paths-ignored-by-apply-remote",
+      "description": "Well-formed remote ops for local-only paths (state/timer, other settings docs, local/*, sync bookkeeping, unknown collections, nested ids) are ignored: result false, nothing stored, the clock is not touched.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": [],
+        "localDocs": {
+          "state/timer": {
+            "status": "running",
+            "clientId": "c1",
+            "startedAt": 1763550000000,
+            "accumulatedSeconds": 0
+          }
+        }
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "state",
+            "id": "timer",
+            "kind": "put",
+            "data": {
+              "status": "idle",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000001-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000001-bbbbbbbbbbbbbbbb",
+            "collection": "settings",
+            "id": "other",
+            "kind": "put",
+            "data": {
+              "rate": 1,
+              "_hlc": "1763550001000-000001-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000002-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000002-bbbbbbbbbbbbbbbb",
+            "collection": "local",
+            "id": "device",
+            "kind": "put",
+            "data": {
+              "deviceId": "bbbbbbbbbbbbbbbb",
+              "_hlc": "1763550001000-000002-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000003-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000003-bbbbbbbbbbbbbbbb",
+            "collection": "sync_outbox",
+            "id": "000000000001",
+            "kind": "put",
+            "data": {
+              "seq": 1,
+              "_hlc": "1763550001000-000003-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000004-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000004-bbbbbbbbbbbbbbbb",
+            "collection": "local_blobs",
+            "id": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+            "kind": "put",
+            "data": {
+              "dataUrl": "data:,x",
+              "_hlc": "1763550001000-000004-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000005-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000005-bbbbbbbbbbbbbbbb",
+            "collection": "notes",
+            "id": "n1",
+            "kind": "put",
+            "data": {
+              "text": "x",
+              "_hlc": "1763550001000-000005-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000006-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000006-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "a/b",
+            "kind": "put",
+            "data": {
+              "name": "nested",
+              "_hlc": "1763550001000-000006-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000007-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000007-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "",
+            "kind": "put",
+            "data": {
+              "name": "empty id",
+              "_hlc": "1763550001000-000007-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763550001000-000008-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000008-bbbbbbbbbbbbbbbb",
+            "collection": "state",
+            "id": "timer",
+            "kind": "delete"
+          },
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [],
+        "outbox": [],
+        "clock": "0000000000000-000000-aaaaaaaaaaaaaaaa",
+        "localDocs": {
+          "state/timer": {
+            "status": "running",
+            "clientId": "c1",
+            "startedAt": 1763550000000,
+            "accumulatedSeconds": 0
+          },
+          "settings/other": null
+        }
+      }
+    },
+    {
+      "name": "settings-main-synced-other-settings-local",
+      "description": "settings/main is synced in both directions; any other settings doc and state/timer are local-only: stored exactly as written (no _hlc, no schemaVersion) and never logged.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "settings",
+            "id": "main",
+            "kind": "put",
+            "data": {
+              "rate": 50,
+              "currency": "$",
+              "nextInvoiceNumber": 4,
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "localSet",
+          "at": 1763550002000,
+          "path": "settings/main",
+          "data": {
+            "rate": 60,
+            "currency": "$",
+            "nextInvoiceNumber": 4,
+            "updatedAt": "2025-11-19T11:00:02.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550002000,
+          "path": "settings/other",
+          "data": {
+            "theme": "dark",
+            "updatedAt": "2025-11-19T11:00:02.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550002000,
+          "path": "state/timer",
+          "data": {
+            "status": "idle",
+            "updatedAt": "2025-11-19T11:00:02.000Z"
+          }
+        }
+      ],
+      "expect": {
+        "docs": {
+          "settings/main": {
+            "rate": 60,
+            "currency": "$",
+            "nextInvoiceNumber": 4,
+            "updatedAt": "2025-11-19T11:00:02.000Z",
+            "_hlc": "1763550002000-000000-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550002000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "settings",
+            "id": "main",
+            "kind": "put",
+            "data": {
+              "rate": 60,
+              "currency": "$",
+              "nextInvoiceNumber": 4,
+              "updatedAt": "2025-11-19T11:00:02.000Z",
+              "_hlc": "1763550002000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550002000-000000-aaaaaaaaaaaaaaaa",
+        "localDocs": {
+          "settings/other": {
+            "theme": "dark",
+            "updatedAt": "2025-11-19T11:00:02.000Z"
+          },
+          "state/timer": {
+            "status": "idle",
+            "updatedAt": "2025-11-19T11:00:02.000Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "malformed-remote-ops-ignored",
+      "description": "Ops that are not well-formed v1 ops are ignored (result false, clock untouched): wrong or missing v (a v2 op is never applied by a v1 client), missing opId/deviceId, malformed hlc, unknown kind, a put without an object data, non-string collection/id.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 2,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": "1",
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-0-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "patch",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put"
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": [
+              "not",
+              "an",
+              "object"
+            ]
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": null
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": 7,
+            "kind": "put",
+            "data": {
+              "name": "Valid",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": false
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": "not an object",
+          "expect": false
+        }
+      ],
+      "expect": {
+        "docs": {},
+        "tombstones": [],
+        "outbox": [],
+        "clock": "0000000000000-000000-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "remote-put-hlc-overrides-data",
+      "description": "The stored _hlc is always op.hlc, whatever data._hlc says; schemaVersion is stored as sent (applyRemote does not stamp it).",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "r1",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "entries",
+            "id": "e1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "seconds": 3600,
+              "_hlc": "1763550000000-000000-cccccccccccccccc"
+            }
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "entries/e1": {
+            "clientId": "c1",
+            "seconds": 3600,
+            "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb"
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "remote-ops-never-relogged",
+      "description": "Only local writes reach the outbox; remote ops applied in between never do.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Local",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550001000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c2",
+            "kind": "put",
+            "data": {
+              "name": "Remote",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "del-1763550001000-000001-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550001000-000001-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c3",
+            "kind": "delete"
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Local",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c2": {
+            "name": "Remote",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c3",
+            "hlc": "1763550001000-000001-bbbbbbbbbbbbbbbb"
+          }
+        ],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Local",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550001000-000002-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "remote-put-over-unclocked-local-doc",
+      "description": "A local doc without _hlc (written while sync was off and not bootstrapped yet) loses to any remote op, even one older than its updatedAt.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c1": {
+            "name": "Offline edit",
+            "createdAt": "2025-11-19T11:00:05.000Z",
+            "updatedAt": "2025-11-19T11:00:05.000Z"
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763550000000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Remote",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Remote",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [],
+        "clock": "1763550000000-000001-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "sync-disabled-local-writes",
+      "description": "With sync disabled: writes are stored exactly as given except that a previously synced doc loses its _hlc; deleting a previously synced doc still records a tombstone (clock = receive of its last clock); nothing is ever written to the outbox.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": false,
+        "docs": {
+          "clients/c1": {
+            "name": "Synced",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c3": {
+            "name": "Doomed",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Offline",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "schemaVersion": 1,
+            "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c2",
+          "data": {
+            "name": "Never synced",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        },
+        {
+          "do": "localDelete",
+          "at": 1763550001000,
+          "path": "clients/c3"
+        },
+        {
+          "do": "localDelete",
+          "at": 1763550001000,
+          "path": "clients/c2"
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Offline",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [
+          {
+            "collection": "clients",
+            "id": "c3",
+            "hlc": "1763550001000-000000-aaaaaaaaaaaaaaaa"
+          }
+        ],
+        "outbox": [],
+        "clock": "1763550001000-000000-aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "bootstrap-outbox",
+      "description": "Connecting with Merge: one put op per synced doc (collections in the order clients, entries, expenses, invoices, ids ascending, then settings/main); docs without a clock get tick() and schemaVersion, docs with one keep it; then one delete op per tombstone. op.deviceId is always this device. Local-only docs are skipped.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {
+          "clients/c2": {
+            "name": "Two",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          },
+          "clients/c1": {
+            "name": "One",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          },
+          "entries/e1": {
+            "clientId": "c1",
+            "seconds": 60,
+            "_hlc": "1763550000000-000005-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          },
+          "settings/main": {
+            "rate": 40,
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        "tombstones": [
+          {
+            "collection": "expenses",
+            "id": "x1",
+            "hlc": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+          }
+        ],
+        "localDocs": {
+          "state/timer": {
+            "status": "running",
+            "clientId": "c1",
+            "startedAt": 1763550000000,
+            "accumulatedSeconds": 0
+          }
+        }
+      },
+      "steps": [
+        {
+          "do": "bootstrap",
+          "at": 1763550001000,
+          "expect": 5
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "One",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "clients/c2": {
+            "name": "Two",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000002-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          },
+          "entries/e1": {
+            "clientId": "c1",
+            "seconds": 60,
+            "_hlc": "1763550000000-000005-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          },
+          "settings/main": {
+            "rate": 40,
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550001000-000003-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [
+          {
+            "collection": "expenses",
+            "id": "x1",
+            "hlc": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+          }
+        ],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550001000-000001-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "One",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000001-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550001000-000002-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c2",
+            "kind": "put",
+            "data": {
+              "name": "Two",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000002-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000005-bbbbbbbbbbbbbbbb",
+            "collection": "entries",
+            "id": "e1",
+            "kind": "put",
+            "data": {
+              "clientId": "c1",
+              "seconds": 60,
+              "_hlc": "1763550000000-000005-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550001000-000003-aaaaaaaaaaaaaaaa",
+            "collection": "settings",
+            "id": "main",
+            "kind": "put",
+            "data": {
+              "rate": 40,
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763550001000-000003-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550000000-000002-aaaaaaaaaaaaaaaa",
+            "collection": "expenses",
+            "id": "x1",
+            "kind": "delete"
+          }
+        ],
+        "clock": "1763550001000-000003-aaaaaaaaaaaaaaaa",
+        "localDocs": {
+          "state/timer": {
+            "status": "running",
+            "clientId": "c1",
+            "startedAt": 1763550000000,
+            "accumulatedSeconds": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "future-clip-local-write-known-issue",
+      "description": "KNOWN ISSUE (protocol-v1.md section 17.1): a remote op more than 24 h in the future is applied by its full hlc, but the clock refuses to adopt it. A later local edit of that doc therefore gets a LOWER hlc than the doc it overwrote; the edit loses on every other device, and a re-delivery of the far-future op overwrites it here too. This vector pins the current reference behaviour.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "applyRemote",
+          "at": 1763550000000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763722800000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Far future",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        },
+        {
+          "do": "localSet",
+          "at": 1763550001000,
+          "path": "clients/c1",
+          "data": {
+            "name": "Local edit",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z"
+          }
+        },
+        {
+          "do": "checkDoc",
+          "path": "clients/c1",
+          "expect": {
+            "name": "Local edit",
+            "createdAt": "2025-11-19T11:00:01.000Z",
+            "updatedAt": "2025-11-19T11:00:01.000Z",
+            "_hlc": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        },
+        {
+          "do": "applyRemote",
+          "at": 1763550001000,
+          "op": {
+            "v": 1,
+            "opId": "op-1763722800000-000000-b",
+            "deviceId": "bbbbbbbbbbbbbbbb",
+            "hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Far future",
+              "createdAt": "2025-11-19T11:00:00.000Z",
+              "updatedAt": "2025-11-19T11:00:00.000Z",
+              "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+              "schemaVersion": 1
+            }
+          },
+          "expect": true
+        }
+      ],
+      "expect": {
+        "docs": {
+          "clients/c1": {
+            "name": "Far future",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+            "schemaVersion": 1
+          }
+        },
+        "tombstones": [],
+        "outbox": [
+          {
+            "v": 1,
+            "opId": "*",
+            "deviceId": "aaaaaaaaaaaaaaaa",
+            "hlc": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+            "collection": "clients",
+            "id": "c1",
+            "kind": "put",
+            "data": {
+              "name": "Local edit",
+              "createdAt": "2025-11-19T11:00:01.000Z",
+              "updatedAt": "2025-11-19T11:00:01.000Z",
+              "_hlc": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "clock": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

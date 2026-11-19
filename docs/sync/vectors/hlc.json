@@ -1,0 +1,550 @@
+{
+  "suite": "hlc",
+  "protocol": 1,
+  "description": "Hybrid logical clock: encoding, parsing, ordering, tick and receive (protocol-v1.md section 4).",
+  "vectors": [
+    {
+      "name": "hlc-encode",
+      "description": "encode(wall, counter, deviceId): 13-digit zero-padded wall, 6-digit zero-padded counter, deviceId, joined by \"-\".",
+      "initial": null,
+      "steps": [
+        {
+          "do": "encode",
+          "wall": 1763550000000,
+          "counter": 0,
+          "deviceId": "aaaaaaaaaaaaaaaa",
+          "expect": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "encode",
+          "wall": 5,
+          "counter": 3,
+          "deviceId": "dev",
+          "expect": "0000000000005-000003-dev"
+        },
+        {
+          "do": "encode",
+          "wall": 1763550000000,
+          "counter": 999999,
+          "deviceId": "bbbbbbbbbbbbbbbb",
+          "expect": "1763550000000-999999-bbbbbbbbbbbbbbbb"
+        },
+        {
+          "do": "encode",
+          "wall": 0,
+          "counter": 0,
+          "deviceId": "aaaaaaaaaaaaaaaa",
+          "expect": "0000000000000-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-parse-valid",
+      "description": "parse() splits a valid HLC string; the deviceId is everything after the second \"-\" and may itself contain \"-\".",
+      "initial": null,
+      "steps": [
+        {
+          "do": "parse",
+          "input": "1763550000000-000003-9f2c4a1b7e0d3c55",
+          "expect": {
+            "wall": 1763550000000,
+            "counter": 3,
+            "deviceId": "9f2c4a1b7e0d3c55"
+          }
+        },
+        {
+          "do": "parse",
+          "input": "0000000000005-000000-dev-1",
+          "expect": {
+            "wall": 5,
+            "counter": 0,
+            "deviceId": "dev-1"
+          }
+        },
+        {
+          "do": "parse",
+          "input": "9999999999999-999999-x",
+          "expect": {
+            "wall": 9999999999999,
+            "counter": 999999,
+            "deviceId": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hlc-parse-invalid",
+      "description": "parse() returns null for anything that is not exactly 13 digits, \"-\", 6 digits, \"-\", a non-empty deviceId.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "parse",
+          "input": "",
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": "garbage",
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": "176355000000-000000-aaaaaaaaaaaaaaaa",
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": "17635500000000-000000-aaaaaaaaaaaaaaaa",
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": "1763550000000-00000-aaaaaaaaaaaaaaaa",
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": "1763550000000-000000-",
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": "1763550000000_000000_aaaaaaaaaaaaaaaa",
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": null,
+          "expect": null
+        },
+        {
+          "do": "parse",
+          "input": 1763550000000,
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "hlc-compare",
+      "description": "compare(a, b) is plain string order of the encoded form = wall, then counter, then deviceId. A missing value (null or \"\") sorts before every clock.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "compare",
+          "a": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+          "b": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+          "expect": -1
+        },
+        {
+          "do": "compare",
+          "a": "1763550001000-000000-aaaaaaaaaaaaaaaa",
+          "b": "1763550000000-999999-bbbbbbbbbbbbbbbb",
+          "expect": 1
+        },
+        {
+          "do": "compare",
+          "a": "1763550000000-000002-aaaaaaaaaaaaaaaa",
+          "b": "1763550000000-000010-aaaaaaaaaaaaaaaa",
+          "expect": -1
+        },
+        {
+          "do": "compare",
+          "a": "1763550000000-000005-bbbbbbbbbbbbbbbb",
+          "b": "1763550000000-000005-aaaaaaaaaaaaaaaa",
+          "expect": 1
+        },
+        {
+          "do": "compare",
+          "a": "1763550000000-000005-aaaaaaaaaaaaaaaa",
+          "b": "1763550000000-000005-aaaaaaaaaaaaaaaa",
+          "expect": 0
+        },
+        {
+          "do": "compare",
+          "a": null,
+          "b": "0000000000000-000000-aaaaaaaaaaaaaaaa",
+          "expect": -1
+        },
+        {
+          "do": "compare",
+          "a": "",
+          "b": null,
+          "expect": 0
+        },
+        {
+          "do": "compare",
+          "a": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+          "b": "",
+          "expect": 1
+        }
+      ]
+    },
+    {
+      "name": "hlc-tick-basic",
+      "description": "tick(): a new physical millisecond resets the counter to 0; the same millisecond increments it.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550000000-000001-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000001,
+          "expect": "1763550000001-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "peek",
+          "expect": "1763550000001-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-tick-wall-clock-backwards",
+      "description": "The clock never goes back: while the physical clock is behind the last wall value, only the counter grows.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "tick",
+          "at": 1763550001000,
+          "expect": "1763550001000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550001000-000001-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000500,
+          "expect": "1763550001000-000002-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550001000,
+          "expect": "1763550001000-000003-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550002000,
+          "expect": "1763550002000-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-seeded-from-last",
+      "description": "A clock created with `last` (e.g. after a restart) starts at that value: peek returns it, and the next tick is above it even if the wall clock is behind.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "last": "1763550005000-000007-aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "peek",
+          "expect": "1763550005000-000007-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550005000-000008-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550005001,
+          "expect": "1763550005001-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-seeded-from-malformed-last",
+      "description": "A malformed `last` is ignored: the clock starts at wall 0, counter 0.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "last": "not-a-clock"
+      },
+      "steps": [
+        {
+          "do": "peek",
+          "expect": "0000000000000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-tick-counter-overflow",
+      "description": "When the counter would exceed 999999, the wall part advances by 1 ms and the counter resets to 0.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "last": "1763550000000-999999-aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550000001-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550000001-000001-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000001,
+          "expect": "1763550000001-000002-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000002,
+          "expect": "1763550000002-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-physical-clock-unusable",
+      "description": "A physical reading that is 0 or negative counts as 0; a fractional reading is floored.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "tick",
+          "at": 0,
+          "expect": "0000000000000-000001-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": -5,
+          "expect": "0000000000000-000002-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000.7,
+          "expect": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000.9,
+          "expect": "1763550000000-000001-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-equal-walls",
+      "description": "receive(): local wall, remote wall and the result are equal -> counter = max(local, remote) + 1.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "last": "1763550000000-000003-aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763550000000-000007-bbbbbbbbbbbbbbbb",
+          "expect": "1763550000000-000008-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763550000000-000002-bbbbbbbbbbbbbbbb",
+          "expect": "1763550000000-000009-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "receive",
+          "at": 1763549999990,
+          "remote": "1763550000000-000009-cccccccccccccccc",
+          "expect": "1763550000000-000010-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-remote-ahead",
+      "description": "receive(): remote wall is the maximum -> adopt it, counter = remote counter + 1. A later tick with the physical clock still behind keeps counting.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763550001000-000004-bbbbbbbbbbbbbbbb",
+          "expect": "1763550001000-000005-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000500,
+          "expect": "1763550001000-000006-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-local-ahead",
+      "description": "receive(): local wall is the maximum (remote and physical behind) -> local counter + 1.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "last": "1763550002000-000003-aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550000100,
+          "remote": "1763550001000-000009-bbbbbbbbbbbbbbbb",
+          "expect": "1763550002000-000004-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-physical-ahead",
+      "description": "receive(): the physical clock is the maximum -> wall = physical, counter = 0.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "last": "1763550000000-000005-aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550003000,
+          "remote": "1763550001000-000009-bbbbbbbbbbbbbbbb",
+          "expect": "1763550003000-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-future-limit-inclusive",
+      "description": "A remote wall exactly 24 h (86400000 ms) ahead of the physical clock is still adopted.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763636400000-000002-bbbbbbbbbbbbbbbb",
+          "expect": "1763636400000-000003-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-future-clip",
+      "description": "A remote wall more than 24 h ahead of the physical clock is NOT adopted: receive() behaves exactly like tick().",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763636400001-000000-bbbbbbbbbbbbbbbb",
+          "expect": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763722800000-000000-bbbbbbbbbbbbbbbb",
+          "expect": "1763550000000-000001-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "tick",
+          "at": 1763550000000,
+          "expect": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-malformed",
+      "description": "receive() of a malformed remote clock behaves exactly like tick().",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "garbage",
+          "expect": "1763550000000-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": null,
+          "expect": "1763550000000-000001-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "",
+          "expect": "1763550000000-000002-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763550000000-0-bbbbbbbbbbbbbbbb",
+          "expect": "1763550000000-000003-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-receive-counter-overflow",
+      "description": "receive() that would push the counter past 999999 advances the wall by 1 ms and resets the counter.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "last": "1763550000000-000010-aaaaaaaaaaaaaaaa"
+      },
+      "steps": [
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763550000000-999999-bbbbbbbbbbbbbbbb",
+          "expect": "1763550000001-000000-aaaaaaaaaaaaaaaa"
+        },
+        {
+          "do": "receive",
+          "at": 1763550000000,
+          "remote": "1763550000001-999999-bbbbbbbbbbbbbbbb",
+          "expect": "1763550000002-000000-aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "hlc-device-id-validation",
+      "description": "A clock needs a non-empty deviceId without whitespace.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "create",
+          "deviceId": "",
+          "expectError": true
+        },
+        {
+          "do": "create",
+          "deviceId": "a b",
+          "expectError": true
+        },
+        {
+          "do": "create",
+          "deviceId": "aaaaaaaaaaaaaaaa",
+          "expectError": false
+        }
+      ]
+    }
+  ]
+}

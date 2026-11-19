@@ -1,0 +1,226 @@
+{
+  "suite": "duplicates",
+  "protocol": 1,
+  "description": "Duplicate invoice number grouping (protocol-v1.md section 14).",
+  "vectors": [
+    {
+      "name": "duplicates-none",
+      "description": "All numbers distinct: no groups.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "groupDuplicateInvoiceNumbers",
+          "input": [
+            {
+              "id": "i1",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": 1
+            },
+            {
+              "id": "i2",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": 2
+            },
+            {
+              "id": "i3",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": "3"
+            }
+          ],
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "duplicates-number-and-string-equal",
+      "description": "Numbers compare by value: 7 and \"7\" (and \" 7 \" after trimming) are the same number. Inside a group: generatedAt ascending.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "groupDuplicateInvoiceNumbers",
+          "input": [
+            {
+              "id": "i1",
+              "generatedAt": "2025-11-19T11:00:02.000Z",
+              "number": 7
+            },
+            {
+              "id": "i2",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": "7"
+            },
+            {
+              "id": "i3",
+              "generatedAt": "2025-11-19T11:00:01.000Z",
+              "number": " 7 "
+            },
+            {
+              "id": "i4",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": 8
+            }
+          ],
+          "expect": [
+            {
+              "number": 7,
+              "ids": [
+                "i2",
+                "i3",
+                "i1"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "duplicates-tiebreak-by-id",
+      "description": "Equal generatedAt (or both missing): id ascending.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "groupDuplicateInvoiceNumbers",
+          "input": [
+            {
+              "id": "ib",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": 4
+            },
+            {
+              "id": "ia",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": 4
+            },
+            {
+              "id": "z2",
+              "number": 5
+            },
+            {
+              "id": "z1",
+              "number": 5
+            }
+          ],
+          "expect": [
+            {
+              "number": 4,
+              "ids": [
+                "ia",
+                "ib"
+              ]
+            },
+            {
+              "number": 5,
+              "ids": [
+                "z1",
+                "z2"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "duplicates-unusable-numbers-ignored",
+      "description": "Invoices without a usable number (missing, null, \"\", blank) are never grouped.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "groupDuplicateInvoiceNumbers",
+          "input": [
+            {
+              "id": "i1",
+              "generatedAt": "2025-11-19T11:00:00.000Z"
+            },
+            {
+              "id": "i2",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": null
+            },
+            {
+              "id": "i3",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": ""
+            },
+            {
+              "id": "i4",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": "  "
+            },
+            {
+              "id": "i5",
+              "generatedAt": "2025-11-19T11:00:01.000Z",
+              "number": null
+            },
+            null
+          ],
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "duplicates-group-order",
+      "description": "Groups are sorted numerically when both numbers are numeric (2 before 10), otherwise by string; a non-numeric number stays a string.",
+      "initial": null,
+      "steps": [
+        {
+          "do": "groupDuplicateInvoiceNumbers",
+          "input": [
+            {
+              "id": "a1",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": "INV-A"
+            },
+            {
+              "id": "a2",
+              "generatedAt": "2025-11-19T11:00:01.000Z",
+              "number": "INV-A"
+            },
+            {
+              "id": "t1",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": 10
+            },
+            {
+              "id": "t2",
+              "generatedAt": "2025-11-19T11:00:01.000Z",
+              "number": "10"
+            },
+            {
+              "id": "w1",
+              "generatedAt": "2025-11-19T11:00:01.000Z",
+              "number": 2
+            },
+            {
+              "id": "w2",
+              "generatedAt": "2025-11-19T11:00:00.000Z",
+              "number": 2
+            }
+          ],
+          "expect": [
+            {
+              "number": 2,
+              "ids": [
+                "w2",
+                "w1"
+              ]
+            },
+            {
+              "number": 10,
+              "ids": [
+                "t1",
+                "t2"
+              ]
+            },
+            {
+              "number": "INV-A",
+              "ids": [
+                "a1",
+                "a2"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

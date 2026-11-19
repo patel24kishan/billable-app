@@ -1,0 +1,481 @@
+{
+  "suite": "batches",
+  "protocol": 1,
+  "description": "Push: size-limited batch splitting, op_too_large / blob_too_large, wire form in batches (protocol-v1.md sections 7, 8, 9).",
+  "vectors": [
+    {
+      "name": "batch-split-under-limit",
+      "description": "limit 1000, envelope 108, ops of 418, 418, 418, 318 bytes: [c1 c2] = 944, then c3 would make 1362 > 1000 so a new batch starts: [c3 c4] = 844. Batches keep outbox order and get consecutive seqs.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c2",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c3",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c4",
+          "data": {
+            "name": "",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "push",
+          "at": 1763550000000,
+          "maxBatchBytes": 1000
+        }
+      ],
+      "expect": {
+        "envelopeBytes": 108,
+        "opBytes": {
+          "clients/c1": 418,
+          "clients/c2": 418,
+          "clients/c3": 418,
+          "clients/c4": 318
+        },
+        "batches": [
+          {
+            "seq": 1,
+            "paths": [
+              "clients/c1",
+              "clients/c2"
+            ]
+          },
+          {
+            "seq": 2,
+            "paths": [
+              "clients/c3",
+              "clients/c4"
+            ]
+          }
+        ],
+        "rejected": [],
+        "blobFiles": [],
+        "status": {
+          "state": "idle"
+        },
+        "outbox": []
+      }
+    },
+    {
+      "name": "batch-exact-fit",
+      "description": "A batch may be exactly the limit: 108 + 418 + 418 = 944 with limit 944 gives [c1 c2] [c3].",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c2",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c3",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "push",
+          "at": 1763550000000,
+          "maxBatchBytes": 944
+        }
+      ],
+      "expect": {
+        "envelopeBytes": 108,
+        "batches": [
+          {
+            "seq": 1,
+            "paths": [
+              "clients/c1",
+              "clients/c2"
+            ]
+          },
+          {
+            "seq": 2,
+            "paths": [
+              "clients/c3"
+            ]
+          }
+        ],
+        "rejected": [],
+        "blobFiles": [],
+        "status": {
+          "state": "idle"
+        },
+        "outbox": []
+      }
+    },
+    {
+      "name": "batch-one-byte-over",
+      "description": "With limit 943 no two 418-byte ops fit together: one op per batch.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c2",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c3",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "push",
+          "at": 1763550000000,
+          "maxBatchBytes": 943
+        }
+      ],
+      "expect": {
+        "envelopeBytes": 108,
+        "batches": [
+          {
+            "seq": 1,
+            "paths": [
+              "clients/c1"
+            ]
+          },
+          {
+            "seq": 2,
+            "paths": [
+              "clients/c2"
+            ]
+          },
+          {
+            "seq": 3,
+            "paths": [
+              "clients/c3"
+            ]
+          }
+        ],
+        "rejected": [],
+        "blobFiles": [],
+        "status": {
+          "state": "idle"
+        },
+        "outbox": []
+      }
+    },
+    {
+      "name": "batch-op-too-large",
+      "description": "An op that cannot fit even alone (108 + 1018 > 1000) is removed from the outbox and reported as op_too_large; the other ops are still pushed in order and do not share a batch with it.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c9",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c2",
+          "data": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "push",
+          "at": 1763550000000,
+          "maxBatchBytes": 1000
+        }
+      ],
+      "expect": {
+        "envelopeBytes": 108,
+        "opBytes": {
+          "clients/c1": 418,
+          "clients/c9": 1018,
+          "clients/c2": 418
+        },
+        "batches": [
+          {
+            "seq": 1,
+            "paths": [
+              "clients/c1",
+              "clients/c2"
+            ]
+          }
+        ],
+        "rejected": [
+          {
+            "path": "clients/c9",
+            "reason": "op_too_large",
+            "bytes": 1018
+          }
+        ],
+        "blobFiles": [],
+        "status": {
+          "state": "error",
+          "code": "op_too_large"
+        },
+        "outbox": [],
+        "docsInclude": {
+          "clients/c9": {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000001-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "batch-blob-too-large",
+      "description": "An expense whose receipt blob file would exceed the limit is rejected as blob_too_large (the op itself is small once the bytes are replaced by receiptRef); no blob is uploaded for it.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "clients/c1",
+          "data": {
+            "name": "",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "expenses/x1",
+          "data": {
+            "title": "Big",
+            "amount": 1,
+            "receiptData": "data:image/png;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "receiptType": "image/png",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "push",
+          "at": 1763550000000,
+          "maxBatchBytes": 1000
+        }
+      ],
+      "expect": {
+        "envelopeBytes": 108,
+        "batches": [
+          {
+            "seq": 1,
+            "paths": [
+              "clients/c1"
+            ]
+          }
+        ],
+        "rejected": [
+          {
+            "path": "expenses/x1",
+            "reason": "blob_too_large"
+          }
+        ],
+        "blobFiles": [],
+        "status": {
+          "state": "error",
+          "code": "op_too_large"
+        },
+        "outbox": []
+      }
+    },
+    {
+      "name": "batch-wire-form-and-blob-first",
+      "description": "A pushed expense carries receiptRef instead of receiptData; its blob file is created before the batch that references it. The local doc keeps the inline bytes.",
+      "initial": {
+        "deviceId": "aaaaaaaaaaaaaaaa",
+        "syncEnabled": true,
+        "docs": {},
+        "tombstones": []
+      },
+      "steps": [
+        {
+          "do": "localSet",
+          "at": 1763550000000,
+          "path": "expenses/x1",
+          "data": {
+            "title": "Paper",
+            "amount": 10,
+            "receiptData": "data:image/png;base64,iVBORw0KGgo=",
+            "receiptType": "image/png",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z"
+          }
+        },
+        {
+          "do": "push",
+          "at": 1763550000000,
+          "maxBatchBytes": 8388608
+        }
+      ],
+      "expect": {
+        "batches": [
+          {
+            "seq": 1,
+            "paths": [
+              "expenses/x1"
+            ],
+            "ops": [
+              {
+                "v": 1,
+                "opId": "*",
+                "deviceId": "aaaaaaaaaaaaaaaa",
+                "hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                "collection": "expenses",
+                "id": "x1",
+                "kind": "put",
+                "data": {
+                  "title": "Paper",
+                  "amount": 10,
+                  "receiptRef": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+                  "receiptType": "image/png",
+                  "createdAt": "2025-11-19T11:00:00.000Z",
+                  "updatedAt": "2025-11-19T11:00:00.000Z",
+                  "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+                  "schemaVersion": 1
+                }
+              }
+            ]
+          }
+        ],
+        "rejected": [],
+        "blobFiles": [
+          {
+            "name": "blob-e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8.json",
+            "content": {
+              "v": 1,
+              "sha256": "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8",
+              "type": "image/png",
+              "dataUrl": "data:image/png;base64,iVBORw0KGgo="
+            },
+            "createdBeforeBatch": 1
+          }
+        ],
+        "status": {
+          "state": "idle"
+        },
+        "outbox": [],
+        "docsInclude": {
+          "expenses/x1": {
+            "title": "Paper",
+            "amount": 10,
+            "receiptData": "data:image/png;base64,iVBORw0KGgo=",
+            "receiptType": "image/png",
+            "createdAt": "2025-11-19T11:00:00.000Z",
+            "updatedAt": "2025-11-19T11:00:00.000Z",
+            "_hlc": "1763550000000-000000-aaaaaaaaaaaaaaaa",
+            "schemaVersion": 1
+          }
+        }
+      }
+    }
+  ]
+}
