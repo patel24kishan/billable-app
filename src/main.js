@@ -37,6 +37,10 @@ async function boot(){
   trackUi.subscribeExpenses();
   invoicesUi.subscribe();
   trackUi.subscribeTimer();
+  // Desktop smoke run only (electron/main.js opens index.html?smoke=1 when BILLABLE_SMOKE=1).
+  if(window.billableDesktop && window.billableDesktop.sync && /[?&]smoke=1(&|$)/.test(location.search)){
+    import('./sync/smokeHook.js').then(function(m){ m.installSmokeHook(state.store); });
+  }
 }
 
 export const appReady = boot();

@@ -4,3 +4,4 @@ release/
 sync.config.local.json
 .env.local
 .env.*.local
+electron/sync.config.json

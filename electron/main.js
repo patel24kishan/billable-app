@@ -1,16 +1,25 @@
 // Electron main process for the Billable desktop app.
 // The renderer is the existing Vite build (dist/index.html), loaded with
 // loadFile. It gets no Node access: contextIsolation + sandbox, and the
-// preload exposes only window.billableDesktop.saveFile (see preload.cjs).
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, session, shell } from 'electron';
+// preload exposes only window.billableDesktop.saveFile and
+// window.billableDesktop.sync (see preload.cjs). Google sign-in, the encrypted
+// refresh token and all Drive HTTP stay in this process (googleAuth.js,
+// driveProxy.js, syncIpc.js); the renderer never receives a token.
+import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, safeStorage, session, shell } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildCsp } from './csp.js';
+import { createDriveProxy, resolveDriveBaseUrl } from './driveProxy.js';
 import { SAVE_FILE_CHANNEL, createSaveFileHandler } from './fileSave.js';
+import { TOKEN_FILE_NAME, createGoogleAuth, createSmokeAuth, createTokenStore } from './googleAuth.js';
 import { classifyNavigation, classifyWindowOpen, isAppUrl } from './navigation.js';
 import { resolveSmokeUserData } from './smokeGuard.js';
+import { loadSyncConfig } from './syncConfig.js';
+import { createSyncHandlers } from './syncIpc.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SMOKE = process.env.BILLABLE_SMOKE === '1';
@@ -114,6 +123,33 @@ function smokeDialog() {
   };
 }
 
+// Google Drive sync services (after app ready: safeStorage needs it).
+// Drive traffic goes to https://www.googleapis.com only. In a guarded smoke run
+// BILLABLE_SMOKE_DRIVE_URL may point at the launcher's local fake Drive
+// (http://127.0.0.1:<port>), with a fake token and no Google calls at all; the
+// override is ignored everywhere else (resolveDriveBaseUrl).
+function createSyncServices() {
+  const drive = resolveDriveBaseUrl({ smoke: SMOKE, smokeUserDataOk: SMOKE && !!smokeOutDir, override: process.env.BILLABLE_SMOKE_DRIVE_URL });
+  if (drive.rejected) console.warn('sync: ' + drive.reason);
+  let auth;
+  if (drive.smokeOverride) {
+    auth = createSmokeAuth({ token: process.env.BILLABLE_SMOKE_DRIVE_TOKEN });
+  } else {
+    auth = createGoogleAuth({
+      // a smoke run never talks to Google: no config -> "not configured"
+      config: SMOKE ? null : loadSyncConfig({ electronDir: here, isPackaged: app.isPackaged, readFile: (p) => fs.readFileSync(p, 'utf8'), joinPath: path.join }),
+      fetch: globalThis.fetch,
+      openExternal: (url) => shell.openExternal(url),
+      createServer: http.createServer,
+      tokenStore: createTokenStore({ safeStorage, fs, filePath: path.join(app.getPath('userData'), TOKEN_FILE_NAME) }),
+      randomBytes: crypto.randomBytes,
+      createHash: crypto.createHash
+    });
+  }
+  const proxy = createDriveProxy({ fetch: globalThis.fetch, auth, baseUrl: drive.baseUrl });
+  return { auth, proxy };
+}
+
 function registerIpc() {
   ipcMain.handle(SAVE_FILE_CHANNEL, createSaveFileHandler({
     dialog: SMOKE ? smokeDialog() : dialog,
@@ -123,6 +159,9 @@ function registerIpc() {
     getWindow: (event) => BrowserWindow.fromWebContents(event.sender),
     isTrustedSender
   }));
+  const { auth, proxy } = createSyncServices();
+  const syncHandlers = createSyncHandlers({ auth, proxy, isTrustedSender });
+  for (const [channel, handler] of Object.entries(syncHandlers)) ipcMain.handle(channel, handler);
 }
 
 function buildMenu() {
@@ -215,7 +254,8 @@ function createWindow() {
   }
 
   if (DEV_URL) mainWindow.loadURL(DEV_URL);
-  else mainWindow.loadFile(INDEX_HTML);
+  // smoke: ?smoke=1 lets the page install the sync smoke hook (src/sync/smokeHook.js)
+  else mainWindow.loadFile(INDEX_HTML, SMOKE ? { query: { smoke: '1' } } : undefined);
 }
 
 let runSmoke = null;

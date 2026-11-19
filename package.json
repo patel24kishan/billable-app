@@ -14,10 +14,12 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "preelectron:dev": "node scripts/copy-sync-config.mjs",
     "electron:dev": "vite build && electron .",
     "electron:start": "electron .",
     "smoke": "vite build && node scripts/smoke.mjs",
     "icon": "node scripts/make-icon.mjs",
+    "predist": "node scripts/copy-sync-config.mjs",
     "dist": "vite build && electron-builder --win"
   },
   "dependencies": {},

@@ -55,6 +55,7 @@ async function rendererSmoke() {
   }
   const bridge = window.billableDesktop;
   if (!bridge || typeof bridge.saveFile !== 'function') fail('window.billableDesktop.saveFile missing');
+  if (typeof bridge.sync !== 'object' || typeof bridge.sync.driveRequest !== 'function') fail('window.billableDesktop.sync missing');
   passed.push('isolation+bridge');
 
   // Store opened and first snapshot rendered (fresh profile -> empty state shown).
@@ -147,6 +148,49 @@ async function rendererSmoke() {
   $('#invGenerateBtn').click();
   await waitFor(() => $('#invoicesBody').textContent.includes(clientName), 'the invoice in the history', 20000);
   passed.push('generate-invoice');
+
+  // Drive sync through the main-process proxy, against the launcher's local fake
+  // Drive (BILLABLE_SMOKE_DRIVE_URL) with a fake token: no Google calls.
+  const sync = bridge.sync;
+  const keys = (o) => Object.keys(o).sort().join(',');
+  if (keys(bridge) !== 'saveFile,sync') fail('billableDesktop exposes ' + keys(bridge));
+  if (!sync || keys(sync) !== 'driveRequest,signIn,signOut,status') fail('billableDesktop.sync exposes ' + (sync ? keys(sync) : 'nothing'));
+  let st = await sync.status();
+  if (keys(st) !== 'configured,email,persisted,signedIn') fail('sync.status() returned fields ' + keys(st));
+  if (st.configured !== true || st.signedIn !== false) fail('unexpected sync status before sign-in ' + JSON.stringify(st));
+  const signedIn = await sync.signIn();
+  if (keys(signedIn) !== 'email' || signedIn.email !== 'smoke@example.test') fail('sync.signIn() returned ' + JSON.stringify(signedIn));
+  st = await sync.status();
+  if (st.signedIn !== true || st.persisted !== false) fail('unexpected sync status after sign-in ' + JSON.stringify(st));
+  passed.push('sync-signin');
+
+  const badDrive = [
+    { method: 'PUT', path: '/drive/v3/files', query: { spaces: 'appDataFolder' } },
+    { method: 'GET', path: '/oauth2/v4/token' },
+    { method: 'GET', path: '/drive/v3/files', query: { spaces: 'appDataFolder' }, headers: { Authorization: 'Bearer stolen' } },
+    { method: 'GET', path: '/drive/v3/files/..%2Fx' },
+    { method: 'GET', path: '/drive/v3/files', query: { spaces: 'drive' } },
+    null
+  ];
+  for (const d of badDrive) {
+    let rejected = null;
+    try { await sync.driveRequest(d); } catch (err) { rejected = err; }
+    if (!rejected || !/invalid_request/.test(rejected.message)) fail('driveRequest accepted ' + JSON.stringify(d) + ': ' + (rejected && rejected.message));
+  }
+  passed.push('sync-proxy-validation');
+
+  const hook = await waitFor(() => window.__billableSmokeSync, 'the sync smoke hook');
+  const run = await hook.runOnce();
+  if (run.state !== 'idle' || run.lastError || !run.enabled) fail('engine sync did not finish cleanly: ' + JSON.stringify(run));
+  if (run.pendingOps !== 0) fail('outbox not empty after sync: ' + run.pendingOps);
+  const batches = run.files.filter((n) => /^ops-[0-9a-f]+-\d+\.json$/.test(n));
+  if (!batches.length) fail('no batch file on the fake Drive: ' + JSON.stringify(run.files));
+  passed.push('sync-engine (' + batches.length + ' batch, ' + run.files.length + ' files)');
+
+  await sync.signOut();
+  st = await sync.status();
+  if (st.signedIn !== false) fail('still signed in after signOut');
+  passed.push('sync-signout');
 
   return passed;
 }
