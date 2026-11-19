@@ -322,6 +322,44 @@ export function createSyncStore(inner, options = {}) {
       return ix.commit(writes).then(() => writes.length);
     },
 
+    /**
+     * Removes exactly these tombstones ([{ collection, id, hlc }]): a
+     * tombstone is removed only while its stored hlc still equals the given
+     * one (a newer delete recorded since is kept). Used by the engine's
+     * tombstone pruning (see engine.js). Resolves the count removed.
+     * (Additive, sync feature 3.)
+     */
+    removeTombstones(list) {
+      const writes = [];
+      (list || []).forEach((t) => {
+        if (!t || typeof t.collection !== 'string' || typeof t.id !== 'string') return;
+        const key = tombstoneKey(t.collection, t.id);
+        const cur = ix.peek(TOMBS, key);
+        if (cur && cur.hlc === t.hlc && !writes.some((w) => w.id === key)) writes.push({ collection: TOMBS, id: key, data: null });
+      });
+      if (!writes.length) return Promise.resolve(0);
+      return ix.commit(writes).then(() => writes.length);
+    },
+
+    /**
+     * "Replace this device's data with the Drive copy": removes every synced
+     * doc (clients, entries, expenses, invoices, settings/main), every
+     * tombstone and every outbox op, in one transaction, without logging
+     * anything (no ops, no tombstones). Keeps state/timer, local/* and the
+     * sync flag. Listeners are notified. Resolves the number of synced docs removed.
+     * (Additive, sync feature 3.)
+     */
+    wipeSyncedData() {
+      const writes = [];
+      syncedCollections().forEach((c) => ix.list(c).forEach((r) => writes.push({ collection: c, id: r.id, data: null })));
+      if (ix.peek('settings', 'main')) writes.push({ collection: 'settings', id: 'main', data: null });
+      const docs = writes.length;
+      ix.list(TOMBS).forEach((r) => writes.push({ collection: TOMBS, id: r.id, data: null }));
+      ix.list(OUTBOX).forEach((r) => writes.push({ collection: OUTBOX, id: r.id, data: null }));
+      if (!writes.length) return Promise.resolve(0);
+      return ix.commit(writes).then(() => docs);
+    },
+
     /** This device's current clock value without advancing it ('' before an identity exists). */
     currentHlc() {
       return ensureClock() ? clock.peek() : '';
