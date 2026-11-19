@@ -227,3 +227,132 @@ Deliverables
 - `docs/architecture/*.svg`: (a) overall layered architecture and module map (ui -> state -> domain/services -> store seam -> IndexedDB; Electron main/preload/save bridge), (b) one animated data-flow diagram per feature: timer (start/pause/stop/save -> entry), time entries and month filter, expenses and receipts, clients, invoice preview -> edit/receipt ticks -> generate -> PDF -> save bridge -> record invoice, settings and tax, desktop save/CSP/navigation, and the future sync seam (dashed, labelled "planned"). Animated "packets" move along the arrows; steps are numbered; labels use the real module/function names.
 - `README.md` rewritten: overview, quick start, feature table (feature | what it does | main modules | data stored | tests), architecture section embedding the SVGs with a short text explanation under each, data model table (collections and fields), carousel section, install and desktop sections (preserved), security notes, testing, project layout, roadmap, license. A short static Mermaid diagram may supplement, never replace, the animated SVGs.
 Verification: render every SVG and the showcase page in the browser pane via a local static server (not file://), confirm animations run (sample two frames), no console errors, no external requests, size limits; confirm README relative links resolve; confirm the carousel SVG cycles through all slides in the browser pane.
+
+
+# Phase 7: Google Drive sync (branch feature/drive-sync)
+
+## Context
+Billable today keeps all data in one device's IndexedDB (desktop app, or the browser). You want data entered on the desktop to show up on your phone within seconds. You also want no central database of ours: data lives on your devices, Google Drive carries it between them, and Google Sign-In secures it. Native Android (Kotlin) and iOS (Swift) apps come after this. iOS is deferred because there is no Mac.
+
+Your decisions:
+- **Backend:** Google Drive, about a 5-second delay.
+- **Phones:** native Kotlin and Swift.
+- **iOS:** no Mac yet.
+- **Timer:** only saved entries sync; a running timer stays on its own device.
+
+### Facts that shape the design
+Research is from Google's docs.
+- Drive cannot push changes to a client without our own HTTPS server, so each device polls `changes.list` while the app is open. Polling every 5 s from 4 devices uses about 1.5% of the per-user quota.
+- **appDataFolder** is a hidden folder in your Drive that only this app can read. It needs the `drive.appdata` scope, which is non-sensitive, so only basic verification is required.
+  - The docs do not say whether different client IDs (desktop, web, Android, iOS) in one Google Cloud project share the folder. Step 1 verifies this before anything else is built.
+- **Auth per platform:**
+  - **Desktop:** loopback plus PKCE. The client secret is not confidential, and refresh tokens are issued.
+  - **Android:** Credential Manager plus AuthorizationClient. Google says not to store refresh tokens on the device, so the app re-authorizes silently each session.
+  - **Web:** a 1-hour token from Google Identity Services.
+- **Testing mode:** while the OAuth consent screen is in "Testing" mode, refresh tokens expire after 7 days. For daily use, publish the app; basic verification is enough with these scopes.
+
+## Branch
+All work goes on a new branch, **`feature/drive-sync`**, created from `desktop-version` (HEAD 605ac8a) in `W:\AI Projects\billable-app-extract\billable-web`.
+- Nothing touches `desktop-version`, `master` or `android-version`.
+- I commit per step. I don't push until you ask.
+
+## Design (sync protocol v1)
+Each device keeps its full local store, as today. Drive's appDataFolder holds an **append-only change log** that every device reads.
+
+- **Ops:** every local write to a synced collection (`clients`, `entries`, `expenses`, `invoices`, `settings/main`) becomes an op:
+  ```
+  {v:1, opId, deviceId, hlc, collection, id, kind: put|delete, data}
+  ```
+  `state/timer` stays local and is never synced.
+- **Clock:** `hlc` is a hybrid logical clock (wall ms + counter + deviceId). It is immune to clock skew between devices.
+- **Merge rule:** per document, the highest `hlc` wins (last writer wins). Deletes are tombstones, so a stale edit cannot bring a deleted record back. The same rule is used on every platform.
+- **Drive files** (all in appDataFolder):
+  - **Batches:** `ops-<deviceId>-<seq>.json`, each holding a few seconds of writes, debounced.
+  - **Snapshot:** `snapshot-<n>.json`, a periodic compaction holding full state plus each device's last seq.
+  - **Receipts:** `blob-<sha256>`, receipt images stored once by content hash and downloaded lazily.
+  - **Devices:** `device-<deviceId>.json`, with name, platform and last-seen time.
+- **Loop:** pull (`changes.list` with a saved token, then download new batches and apply them) and push the outbox.
+  - Pull runs every 5 s while the app is visible, slower when hidden, and immediately on focus, reconnect or "Sync now".
+  - On 403, 429 or 5xx it backs off exponentially.
+  - Offline edits queue up and sync later.
+- **Invoice numbers:** Generate does a forced pull first. If two devices still end up issuing the same number, both invoices are kept and the app shows a "duplicate invoice number" warning with an option to renumber.
+- **First sign-in on a device that already has data:** you choose "Merge with Drive" or "Replace this device's data with the Drive copy".
+- **Security:**
+  - The desktop renderer never sees tokens. Sign-in, the encrypted refresh token (Electron `safeStorage`) and all Drive HTTP live in the main process, behind a narrow, validated IPC API (`billable:sync:*`).
+  - The renderer's CSP stays `connect-src 'self'`.
+  - The web build calls Drive directly with a short-lived token.
+  - Scopes: `drive.appdata` plus `openid email`.
+- **Code layout:**
+  - The sync engine is pure JavaScript (`src/sync/*`) behind a `DriveTransport` interface, so it can be tested with an in-memory fake Drive.
+  - It wraps the existing store seam (`src/lib/store/index.js` → `createStore`, `localStore.js`) as a `syncStore`. Screens don't change.
+  - This reuses the prepared seams: `stampAdd`/`stampWrite` in `src/lib/schema.js`, `SCHEMA_VERSION`, the `remove()` alias for tombstones, and the `lib/receipts.js` blob seam.
+- **Native apps later:** `docs/sync/protocol-v1.md` plus JSON conformance vectors (op sequences → expected final state). The future Kotlin and Swift clients pass the same vectors as the JavaScript engine, so all clients behave identically.
+
+## Steps
+Each step: implementer agent, then unit tests plus the cumulative suite, then architect (Opus) review, then a commit on `feature/drive-sync`. Tests run 3 times per step and 10 times at the final gate.
+
+0. **Branch and setup.** Create `feature/drive-sync` and append this plan to the repo's `plan.md`.
+   - Write `docs/sync/google-cloud-setup.md`. It covers what you do in the Google Cloud console: create the project, enable the Drive API, set up the consent screen, and create Desktop and Web OAuth client IDs.
+   - The Android client ID (package + SHA-1) and iOS client ID come later.
+   - **You do the console part.** I can't create credentials.
+1. **Spike (go/no-go).** Small scripts with your Google sign-in:
+   - Do the desktop and web client IDs see the same appDataFolder?
+   - Does `changes.list` with `spaces=appDataFolder` work?
+   - Measure the real end-to-end latency.
+   - If the folder is not shared, fall back to a visible `Billable/` folder with the `drive.file` scope (also non-sensitive). Every app would then open that folder through Google's picker the first time.
+2. **Sync-ready data layer:**
+   - device id
+   - hybrid logical clock
+   - `schemaVersion` stamping
+   - tombstones on delete
+   - change capture (an outbox) inside a store wrapper, with a remote-apply path that does not re-log
+   - local-only collections excluded
+3. **Sync engine (pure):**
+   - op and batch formats
+   - last-writer-wins and tombstone merge
+   - pull and push loops
+   - snapshot compaction and safe cleanup of old batches
+   - duplicate invoice number detection
+   - Tests use a fake Drive with 2–3 simulated devices and random interleavings, and the devices must end up with the same data.
+4. **Drive transport (REST):**
+   - multipart upload into appDataFolder
+   - list, get media, delete
+   - `getStartPageToken` and `changes.list`
+   - retry and backoff
+   - Web auth through Google Identity Services.
+   - Tests use a mocked fetch.
+5. **Desktop auth and IPC:**
+   - loopback plus PKCE in `electron/main.js`, with a new `electron/googleAuth.js` and `electron/driveProxy.js`
+   - `safeStorage` refresh token
+   - token refresh
+   - a validated IPC API exposed through `preload.cjs`
+   - The smoke test is extended against a local fake Drive server, with a base-URL override allowed only in smoke mode.
+6. **Receipts as Drive blobs:** deduplicated by hash and downloaded lazily, so expense records stay small.
+7. **UI:**
+   - Settings gets a "Sync with Google Drive" card: sign in or out, device name, status ("Synced 3 s ago", Offline, Error), and Sync now.
+   - A status dot in the nav.
+   - The first-sync dialog (Merge or Replace).
+   - A forced pull before Generate.
+   - The duplicate-number warning.
+8. **Protocol spec and conformance vectors** in `docs/sync/`. The JavaScript tests run the vectors.
+9. **End-to-end with your account:**
+   - Desktop app and browser both signed in; an edit on one shows on the other in about 5 s.
+   - Offline edits followed by a reconnect.
+   - A two-device conflict.
+   - A delete versus a concurrent edit.
+   - Then rebuild the installer.
+
+**Later, as separate plans:** the native Android app, bringing `android-version` up to desktop parity plus the sync protocol client (Kotlin), validated with the same vectors. iOS (Swift) needs a Mac or a cloud Mac build service.
+
+## Verification
+- **Unit and integration:** merge rules, the hybrid clock, tombstones, the multi-device convergence test with random order and duplicate delivery, the transport with mocked HTTP, IPC validation, and the store wrapper not re-logging remote changes.
+- **Earlier behaviour:** all 321 existing tests stay green, because sync is off until you sign in.
+- **Smoke:** the desktop smoke test runs sync against a fake local Drive.
+- **Manual, with your Google account:** measure latency, kill the network mid-sync, sign out and in again, and use Replace and Merge.
+- **Build:** `npm run build`, `npm run dist`, then the packaged smoke test.
+
+## Risks and limits
+- **Not instant:** delay is about 5 s, and only while the app is open. Phones would sync when the app is opened, not in the background, in version 1.
+- **Lost edits:** last writer wins per document. If two devices edit the same record within the same few seconds, one edit is lost. This is documented and rare for one person.
+- **Who can read the data:** it sits unencrypted in your Drive app folder. Google can read it; other apps cannot. End-to-end encryption with a passphrase can come later.
+- **Branches:** I'll leave the interrupted "merge into master" alone unless you ask again.
