@@ -1,10 +1,12 @@
 // Builds the invoice PDF from an invoice snapshot. No DOM, no store.
 import { jsPDF } from 'jspdf';
-import 'jspdf-autotable'; // patches jsPDF.prototype.autoTable
+import { applyPlugin } from 'jspdf-autotable';
 import { fmtDateShort, localDateStr, monthLabel } from '../domain/dates.js';
 import { formatRatePct } from '../domain/tax.js';
 import { money } from '../domain/money.js';
 import { hoursText } from '../domain/invoiceTotals.js';
+
+applyPlugin(jsPDF); // adds jsPDF.prototype.autoTable
 
 export function buildPdfDoc(invoiceDoc){
   var doc = new jsPDF({ unit:'pt', format:'letter' });
