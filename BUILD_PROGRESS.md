@@ -21,7 +21,7 @@ Log only. The blueprint is `plan.md` → "Phase 7: Google Drive sync". Branch: `
 | 6 | Receipts as Drive blobs | unit + integration tested | opus | 58 files / 627; smoke OK; one review round (invoice receipts as refs, size-aware batches, op_too_large) |
 | 7 | UI: Sync card, status dot, first-sync dialog, pull-before-generate, duplicate warning | unit + integration tested | opus | 60 files / 654; smoke OK; integration = 14 app-level tests over the real IPC handlers + proxy + fake HTTP Drive + second device |
 | 8 | Protocol spec + conformance vectors | done, 41e633e | opus | 61 files / 728; 73 vectors run against the real modules |
-| 9 | End-to-end with the user's account + installer rebuild | pending (needs user) | main | |
+| 9 | End-to-end with the user's account + installer rebuild | done | main | 2026-12-06 manual E2E: 4 of 4 passed. 2026-12-23 installer rebuilt; 63 files / 759, 10x; dev and packaged smoke OK |
 
 ## Reorder note
 Feature 1 (spike) needs credentials that only the user can create, so features 2–4 go first. They are platform-neutral and tested against a fake Drive. If the spike fails (appDataFolder not shared across client IDs), only the folder/scope choice in the transport changes (fallback in plan.md: a visible folder with `drive.file`). The engine is unaffected.
@@ -67,3 +67,5 @@ Feature 1 (spike) needs credentials that only the user can create, so features 2
 - 2026-12-06 User decision (final): keep the hidden appDataFolder (drive.appdata). The visible-folder fallback is dropped.
 - 2026-12-06 Feature 9 manual E2E on the real account: all 4 passed (offline edits, same-record conflict, delete vs edit, duplicate invoice number warning). Remaining for F9: installer rebuild. User next asked for first-run popup + guided tutorial mockups (design only, no code yet).
 - 2026-12-07 plan.md: appended Phase 8 (first-run onboarding + guided tour) from the approved canvas designs, by user request. Not started.
+- 2026-12-23 Phase 7 resumed at feature 9. The baseline run failed 2 of 759 (`sync-int-app.test.js`, scenarios 3 and 7), every time. Cause: vitest loads `.env.local`, which has held a real web client ID since 2026-12-06, so the booted test app had sync configured. Not a product bug: with the variable blank, 759 pass. Fix: `vitest.config.js` pins `VITE_GOOGLE_WEB_CLIENT_ID` to blank; no test was changed.
+- 2026-12-23 Feature 9 installer rebuild verified by main: `npm test` 10x → 63 files / 759 passed; build ok; dev smoke OK; `npm run dist` ok; packaged smoke (`release/win-unpacked/Billable.exe`) OK. The asar holds only `dist/`, `electron/` and `package.json`. `release/Billable-Setup-1.0.0.exe`: 120,820,747 bytes, unsigned, SHA-256 `5d65110521fa2905c81dd48f29f4f162d7f39c4f203dc6c7050c8e922918a094`. The installer itself was not run. Phase 7 is complete.
