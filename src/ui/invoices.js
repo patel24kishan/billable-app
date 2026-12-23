@@ -7,7 +7,7 @@ import { hasReceipt, getReceipt, ensureReceipt, receiptState, invoiceReceiptsMis
 import { fmtDateShort, hoursFromSeconds, monthRange, monthLabel, currentMonthStr } from '../domain/dates.js';
 import { money } from '../domain/money.js';
 import { formatRatePct, taxJurisdictionLabel } from '../domain/tax.js';
-import { computeInvoiceTotals } from '../domain/invoiceTotals.js';
+import { computeInvoiceTotals, hoursText } from '../domain/invoiceTotals.js';
 import { buildPdfDoc } from '../services/invoicePdf.js';
 import { buildPreviewRows, applyAttachReceipt, buildInvoiceDoc, invoicePdfFilename, recordInvoice } from '../services/invoices.js';
 import { openEditExpense, onExpenseSaved, openEditEntry, onEntrySaved } from './dialogs.js';
@@ -245,12 +245,12 @@ export function renderInvoices(){
   body.innerHTML = state.invoices.map(function(inv){
     var due = (inv.grandTotal!=null ? inv.grandTotal : inv.totalAmount);
     if(!dup) return '<tr><td class="num">#'+String(inv.number).padStart(4,'0')+'</td><td>'+esc(inv.clientName)+'</td><td>'+esc(monthLabel(inv.month))+'</td>'+
-      '<td class="hours num">'+inv.totalHours.toFixed(2)+'</td><td class="amount num">'+money(due, inv.currency)+'</td>'+
+      '<td class="hours num">'+hoursText(inv.totalHours)+'</td><td class="amount num">'+money(due, inv.currency)+'</td>'+
       '<td><button class="btn btn-ghost btn-sm" data-redownload="'+esc(inv.id)+'">Re-download</button></td></tr>';
     var isDup=!!dup.numbers[String(inv.number)];
     var renumber=isDup && dup.newer[inv.id] ? ' <button class="btn btn-ghost btn-sm" type="button" data-renumber="'+esc(inv.id)+'" aria-label="Renumber invoice #'+String(inv.number).padStart(4,'0')+' for '+esc(inv.clientName)+'">Renumber</button>' : '';
     return '<tr'+(isDup?' class="dup-row"':'')+'><td class="num">#'+String(inv.number).padStart(4,'0')+(isDup?' <span class="pill dup-pill" data-dup-number="'+esc(inv.id)+'" title="Another invoice has the same number">Duplicate</span>':'')+'</td><td>'+esc(inv.clientName)+'</td><td>'+esc(monthLabel(inv.month))+'</td>'+
-      '<td class="hours num">'+inv.totalHours.toFixed(2)+'</td><td class="amount num">'+money(due, inv.currency)+'</td>'+
+      '<td class="hours num">'+hoursText(inv.totalHours)+'</td><td class="amount num">'+money(due, inv.currency)+'</td>'+
       '<td><span class="dup-actions"><button class="btn btn-ghost btn-sm" data-redownload="'+esc(inv.id)+'">Re-download</button>'+renumber+'</span></td></tr>';
   }).join('');
 }

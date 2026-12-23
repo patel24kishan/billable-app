@@ -16,3 +16,6 @@ export function computeInvoiceTotals(rows, settings){
   var grandTotal=Math.round((subtotal+taxTotal)*100)/100;
   return { totalHours:totalHours, subtotal:subtotal, taxLines:taxLines, taxTotal:taxTotal, grandTotal:grandTotal };
 }
+
+/** Hours for display. A saved or synced invoice may lack them: show a dash rather than crash. */
+export function hoursText(h){ return typeof h==='number' && isFinite(h) ? h.toFixed(2) : '—'; }

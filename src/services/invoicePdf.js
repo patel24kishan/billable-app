@@ -4,6 +4,7 @@ import 'jspdf-autotable'; // patches jsPDF.prototype.autoTable
 import { fmtDateShort, localDateStr, monthLabel } from '../domain/dates.js';
 import { formatRatePct } from '../domain/tax.js';
 import { money } from '../domain/money.js';
+import { hoursText } from '../domain/invoiceTotals.js';
 
 export function buildPdfDoc(invoiceDoc){
   var doc = new jsPDF({ unit:'pt', format:'letter' });
@@ -40,7 +41,7 @@ export function buildPdfDoc(invoiceDoc){
   });
 
   var rows = invoiceDoc.lineItems.map(function(li){
-    return [fmtDateShort(li.date), (li.description||'—')+(li.type==='expense'?'  (expense)':''), li.type==='expense'?'—':li.hours.toFixed(2), money(li.amount, invoiceDoc.currency)];
+    return [fmtDateShort(li.date), (li.description||'—')+(li.type==='expense'?'  (expense)':''), li.type==='expense'?'—':hoursText(li.hours), money(li.amount, invoiceDoc.currency)];
   });
   var grandTotalDisplay = (invoiceDoc.grandTotal!=null ? invoiceDoc.grandTotal : invoiceDoc.totalAmount);
   // B5: each foot label spans the first three columns (right-aligned), so tax labels such as
@@ -83,7 +84,7 @@ export function buildPdfDoc(invoiceDoc){
     doc.addPage();
     finalY = margin;
   }
-  doc.text('Rate: '+money(invoiceDoc.rate, invoiceDoc.currency)+' / hour  ·  Total hours: '+invoiceDoc.totalHours.toFixed(2), margin, finalY);
+  doc.text('Rate: '+money(invoiceDoc.rate, invoiceDoc.currency)+' / hour  ·  Total hours: '+hoursText(invoiceDoc.totalHours), margin, finalY);
   var ny = finalY + 20;
   notesLines.forEach(function(line){
     if(ny > pageBottom){ doc.addPage(); ny = margin; }
