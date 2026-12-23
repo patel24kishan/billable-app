@@ -14,8 +14,9 @@ export const COLLECTIONS = { clients: 'clients', entries: 'entries', expenses: '
  * Single documents. `settings/main` is synced; `state/timer` (the running
  * timer, per device) and everything under `local/` stay on this device.
  *   local/device: { deviceId, name, createdAt }    local/sync: { enabled }
+ *   local/onboarding: { welcomeSeen, tourStep|null, tourDone, checklistDismissed, completedAt }
  */
-export const DOCS = { settings: 'settings/main', timer: 'state/timer', device: 'local/device', sync: 'local/sync' };
+export const DOCS = { settings: 'settings/main', timer: 'state/timer', device: 'local/device', sync: 'local/sync', onboarding: 'local/onboarding' };
 
 /** Local-only bookkeeping collections of the sync layer (never synced, never read by screens). */
 export const SYNC_COLLECTIONS = { outbox: 'sync_outbox', tombstones: 'sync_tombstones' };

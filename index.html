@@ -10,7 +10,7 @@
 
 <div class="app">
   <aside class="rail">
-    <div class="brand"><span class="brand-mark">🧾</span><span class="brand-name">Billable</span><button type="button" class="sync-nav" id="navSyncBtn" data-dot="off" hidden><span class="sync-dot" aria-hidden="true"></span><span class="sr-only" id="navSyncLabel">Sync status</span></button></div>
+    <div class="brand"><span class="brand-mark"><svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l2 1.5L9 3l3 1.5L15 3l2 1.5L19 3v18l-2-1.5L15 21l-3-1.5L9 21l-2-1.5L5 21z"></path><path d="M9 9h6M9 13h6"></path></svg></span><span class="brand-name">Billable</span><button type="button" class="sync-nav" id="navSyncBtn" data-dot="off" hidden><span class="sync-dot" aria-hidden="true"></span><span class="sr-only" id="navSyncLabel">Sync status</span></button></div>
     <nav class="nav" id="nav">
       <button class="nav-item active" data-view="track">Track Time</button>
       <button class="nav-item" data-view="clients">Clients</button>
@@ -24,7 +24,13 @@
         <div class="rail-timer-elapsed" id="railElapsed">00:00:00</div>
       </div>
     </div>
-    <div class="rail-footer">Time tracking &amp; invoicing for your freelance work.</div>
+    <button type="button" class="sync-badge" id="syncBadge" data-state="device">
+      <svg class="ic-synced" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>
+      <svg class="ic-syncing" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"></path></svg>
+      <svg class="ic-offline" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M8.5 15.5a5 5 0 0 1 7 0M5 12a10 10 0 0 1 4-2.4M19 12a10 10 0 0 0-5.5-2.8M12 19h.01"></path></svg>
+      <svg class="ic-device" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg>
+      <span id="syncBadgeText">This device only</span>
+    </button>
   </aside>
 
   <main class="main">
@@ -249,7 +255,7 @@
         <div class="field"><label for="setNotes">Payment instructions / notes</label><textarea id="setNotes" placeholder="e.g. Payment due within 15 days. E-transfer to you@example.com"></textarea></div>
         <button class="btn btn-primary" id="saveSettingsBtn">Save Settings</button>
       </div>
-      <div class="card" id="syncCard">
+      <div class="card" id="syncCard" tabindex="-1">
         <div class="card-title">Sync with Google Drive</div>
         <div class="card-sub">Keep your clients, time, expenses, invoices and settings the same on every device you sign in on. Your data goes to a private app folder in your own Google Drive. A running timer stays on its device.</div>
         <div id="syncNotConfigured" hidden>
@@ -323,6 +329,85 @@
     <div class="modal-actions">
       <button class="btn btn-ghost" type="button" id="syncFirstCancelBtn">Cancel</button>
     </div>
+  </div>
+</div>
+
+<!-- Phase 8: welcome (first launch), src/ui/onboarding.js -->
+<div id="welcomeModal" class="modal-overlay welcome-overlay" hidden>
+  <div class="welcome" id="welcomeDialog" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle" aria-describedby="welcomeIntro" tabindex="-1">
+    <div class="welcome-cols">
+      <div class="welcome-picture" aria-hidden="true">
+        <div class="welcome-brand"><svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l2 1.5L9 3l3 1.5L15 3l2 1.5L19 3v18l-2-1.5L15 21l-3-1.5L9 21l-2-1.5L5 21z"></path><path d="M9 9h6M9 13h6"></path></svg><span>Billable</span></div>
+        <div class="welcome-apps">
+          <div class="welcome-app">
+            <div class="welcome-app-head"><svg aria-hidden="true" focusable="false" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg>Desktop app</div>
+            <div class="welcome-row"><div><div class="welcome-row-client">Northwind Studio</div><div class="welcome-row-desc">Homepage redesign</div></div><span class="num">1.50h</span></div>
+            <div class="welcome-row"><div><div class="welcome-row-client">Acme Robotics</div><div class="welcome-row-desc">Bug fixes</div></div><span class="num">2.25h</span></div>
+          </div>
+          <div class="welcome-link-mark"><span><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"></path></svg></span></div>
+          <div class="welcome-app">
+            <div class="welcome-app-head"><svg aria-hidden="true" focusable="false" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"></path></svg>Web app</div>
+            <div class="welcome-row"><div><div class="welcome-row-client">Northwind Studio</div><div class="welcome-row-desc">Homepage redesign</div></div><span class="num">1.50h</span></div>
+            <div class="welcome-row"><div><div class="welcome-row-client">Acme Robotics</div><div class="welcome-row-desc">Bug fixes</div></div><span class="num">2.25h</span></div>
+          </div>
+        </div>
+        <p class="welcome-caption">Logged on your desktop. On the web about 5&nbsp;seconds later.</p>
+      </div>
+      <div class="welcome-main">
+        <div>
+          <p class="welcome-eyebrow">Welcome to Billable</p>
+          <h2 id="welcomeTitle" tabindex="-1">Your billing, in sync on every device</h2>
+          <p class="welcome-intro" id="welcomeIntro">Sign in once, and your clients, hours and invoices are on every device you use.</p>
+        </div>
+        <ul class="welcome-points">
+          <li><span class="welcome-icon"><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span><div><div class="welcome-point-title">Track work for every client</div><div class="welcome-point-text">Manage invoices in one click.</div></div></li>
+          <li><span class="welcome-icon"><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M8.5 15.5a5 5 0 0 1 7 0M5 12a10 10 0 0 1 4-2.4M19 12a10 10 0 0 0-5.5-2.8M12 19h.01"></path></svg></span><div><div class="welcome-point-title">Works offline</div><div class="welcome-point-text">Keep working. It catches up when you reconnect.</div></div></li>
+          <li><span class="welcome-icon"><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></span><div><div class="welcome-point-title">Private to you</div><div class="welcome-point-text">Kept in your own Google Drive. Billable has no servers.</div></div></li>
+        </ul>
+        <div class="welcome-actions">
+          <p class="welcome-error" id="welcomeError" role="alert" hidden></p>
+          <button class="btn btn-primary" type="button" id="welcomeSignInBtn"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"></path></svg><span id="welcomeSignInText">Sign in with Google and sync</span></button>
+          <button class="btn btn-ghost" type="button" id="welcomeOtherDeviceBtn">I already use Billable on another device</button>
+          <button class="btn welcome-text-btn" type="button" id="welcomeDeviceOnlyBtn">Use on this device only</button>
+          <span class="sr-only" id="welcomeStatus" role="status"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Phase 8: restore on a new device, src/ui/restore.js -->
+<div id="restoreModal" class="modal-overlay welcome-overlay restore-overlay" hidden>
+  <div class="welcome restore" id="restoreDialog" role="dialog" aria-modal="true" aria-labelledby="restoreTitle" aria-describedby="restoreIntro" tabindex="-1">
+    <h2 id="restoreTitle" tabindex="-1">Welcome back</h2>
+    <p class="restore-intro" id="restoreIntro">We found your Billable data in Google Drive.</p>
+    <ul class="restore-counts" id="restoreCounts"></ul>
+    <div id="restoreDevices">
+      <h3 id="restoreDevicesTitle">Your devices</h3>
+      <ul class="restore-devices" id="restoreDeviceList" aria-labelledby="restoreDevicesTitle"></ul>
+    </div>
+    <p class="restore-note">This device will join your sync. Receipt images download when you open them.</p>
+    <p class="welcome-error" id="restoreError" role="alert" hidden></p>
+    <div class="restore-actions">
+      <button class="btn btn-ghost" type="button" id="restoreBackBtn">Back</button>
+      <button class="btn btn-primary" type="button" id="restoreConfirmBtn"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"></path></svg><span id="restoreConfirmText">Restore to this device</span></button>
+    </div>
+    <span class="sr-only" id="restoreStatus" role="status"></span>
+  </div>
+</div>
+
+<div id="restoreEmptyModal" class="modal-overlay welcome-overlay restore-overlay" hidden>
+  <div class="welcome restore restore-empty" id="restoreEmptyDialog" role="dialog" aria-modal="true" aria-labelledby="restoreEmptyTitle" aria-describedby="restoreEmptyIntro" tabindex="-1">
+    <div class="restore-cloud"><svg aria-hidden="true" focusable="false" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.500z"></path></svg></div>
+    <h2 id="restoreEmptyTitle" tabindex="-1">No Billable data in this Google Drive</h2>
+    <p id="restoreEmptyIntro">You're signed in <span id="restoreEmptyAccount">to Google</span>. If your data is under another Google account, go back and sign in with that one.</p>
+    <p>Or start fresh here, and this device will sync from now on.</p>
+    <p class="welcome-error" id="restoreEmptyError" role="alert" hidden></p>
+    <div class="restore-actions">
+      <button class="btn btn-ghost" type="button" id="restoreEmptyBackBtn">Back</button>
+      <button class="btn btn-primary" type="button" id="restoreEmptyConfirmBtn"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"></path></svg><span id="restoreEmptyConfirmText">Start fresh and sync</span></button>
+    </div>
+    <span class="sr-only" id="restoreEmptyStatus" role="status"></span>
   </div>
 </div>
 

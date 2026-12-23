@@ -38,7 +38,7 @@ button{font-family:inherit;}
 /* ---------- Rail ---------- */
 .rail{width:236px; flex:0 0 236px; background:var(--rail-bg); color:var(--rail-text); display:flex; flex-direction:column; padding:22px 16px; gap:22px;}
 .brand{display:flex; align-items:center; gap:10px; padding:0 6px;}
-.brand-mark{font-size:22px;}
+.brand-mark{display:flex; flex:none;}
 .brand-name{font-family:"Fraunces",serif; font-weight:600; font-size:19px; letter-spacing:.2px;}
 .nav{display:flex; flex-direction:column; gap:2px;}
 .nav-item{display:flex; align-items:center; gap:10px; text-align:left; background:none; border:none; color:var(--rail-text-muted); font-size:14.5px; font-weight:500; padding:10px 12px; min-height:44px; border-radius:9px; cursor:pointer; transition:background .12s,color .12s; -webkit-tap-highlight-color:transparent; white-space:nowrap;}
@@ -51,7 +51,6 @@ button{font-family:inherit;}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(52,196,129,.55);}70%{box-shadow:0 0 0 7px rgba(52,196,129,0);}100%{box-shadow:0 0 0 0 rgba(52,196,129,0);}}
 .rail-timer-label{font-size:11px; color:var(--rail-text-muted); text-transform:uppercase; letter-spacing:.06em;}
 .rail-timer-elapsed{font-family:"IBM Plex Mono",monospace; font-size:15px; font-weight:600; color:#fff;}
-.rail-footer{font-size:11.5px; color:var(--rail-text-muted); padding:0 6px;}
 @media (prefers-reduced-motion: reduce){ .rail-timer-dot{animation:none;} }
 
 /* ---------- Main ---------- */
@@ -79,7 +78,6 @@ button{font-family:inherit;}
   .brand{justify-content:space-between;}
   .nav{flex-direction:row; flex-wrap:wrap; gap:4px;}
   .nav-item{flex:1 1 auto; justify-content:center; padding:9px 10px;}
-  .rail-footer{display:none;}
   .rail-timer{margin-top:0;}
 }
 
@@ -204,3 +202,114 @@ td.hours,td.amount{white-space:nowrap;}
 .dup-pill{background:var(--warn-soft); color:var(--warn); border:1px solid var(--warn);}
 tr.dup-row td{background:var(--warn-soft);}
 .dup-actions{display:inline-flex; gap:6px; flex-wrap:wrap;}
+/* Phase 8: sidebar sync badge (replaces the nav dot, which now shows only for errors) */
+.sync-nav:not([data-dot="error"]){display:none;}
+.sync-badge{margin-top:auto; flex:none; display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:0 12px; border:1px solid #30384F; border-radius:10px; background:#1E2433; color:#E7EAF2; font-size:13px; font-weight:500; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent;}
+.sync-badge:hover{background:#262D40; border-color:#43506E;}
+.sync-badge:focus-visible{outline:2px solid var(--rail-accent); outline-offset:2px;}
+.rail-timer:not([hidden]) ~ .sync-badge{margin-top:0;}
+.sync-badge svg{display:none; flex:none;}
+.sync-badge[data-state="synced"] .ic-synced{display:block; color:#34C481;}
+.sync-badge[data-state="syncing"] .ic-syncing{display:block; color:#6FA4FF; animation:sync-spin 1.2s linear infinite;}
+.sync-badge[data-state="offline"] .ic-offline{display:block; color:#F2B45A;}
+.sync-badge[data-state="device"] .ic-device{display:block; color:#8B93A7;}
+@keyframes sync-spin{to{transform:rotate(360deg);}}
+@media (prefers-reduced-motion: reduce){ .sync-badge[data-state="syncing"] .ic-syncing{animation:none;} }
+#syncCard:focus{outline:none;}
+@media (min-width:721px){ .rail{position:sticky; top:0; height:100vh; align-self:flex-start; overflow-y:auto;} }
+/* Phase 8: welcome (first launch). Above the toast, under the confirm and first-sync modals (z-index 60). */
+.welcome-overlay{z-index:55; background:rgba(10,12,18,.58);}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .welcome-overlay{background:rgba(4,5,9,.7);} }
+:root[data-theme="dark"] .welcome-overlay{background:rgba(4,5,9,.7);}
+.welcome{position:relative; width:920px; max-width:100%; max-height:100%; overflow:auto; background:var(--surface); border:1px solid var(--border); border-radius:16px; box-shadow:0 24px 64px -16px rgba(5,8,18,.55);}
+.welcome p{text-wrap:pretty;}
+.welcome:focus,#welcomeTitle:focus{outline:none;}
+.welcome svg{flex:none;}
+.welcome-cols{display:flex;}
+/* the picture is dark in both themes, like the rail */
+.welcome-picture{flex:0 0 370px; padding:32px; background:var(--rail-bg); color:var(--rail-text); display:flex; flex-direction:column; gap:28px;}
+.welcome-brand{display:flex; align-items:center; gap:10px; font-family:"Fraunces",Georgia,serif; font-weight:600; font-size:20px;}
+.welcome-apps{margin:auto 0;}
+.welcome-app{border:1px solid #333C55; border-radius:10px; background:#202739; overflow:hidden;}
+.welcome-app-head{display:flex; align-items:center; gap:8px; height:34px; padding:0 12px; background:#283048; font-size:12px; font-weight:600;}
+.welcome-app-head svg{color:#A9B6FF;}
+.welcome-row{display:flex; align-items:center; justify-content:space-between; padding:9px 12px; font-size:13px;}
+.welcome-row + .welcome-row{border-top:1px solid #333C55;}
+.welcome-row-client{font-weight:600; line-height:17px;}
+.welcome-row-desc{font-size:12px; line-height:16px; color:#A3ABBD;}
+.welcome-row .num{font-weight:500;}
+.welcome-link-mark{display:flex; justify-content:center; margin:-8px 0; position:relative;}
+.welcome-link-mark span{width:44px; height:44px; border-radius:50%; border:4px solid var(--rail-bg); background:#34C481; color:#06231A; display:flex; align-items:center; justify-content:center;}
+.welcome-caption{margin:0; font-size:14px; line-height:21px; color:#C3C9D8;}
+.welcome-main{flex:1; min-width:0; padding:36px 40px 28px; display:flex; flex-direction:column; gap:22px;}
+.welcome-eyebrow{margin:0 0 8px; font-size:13px; font-weight:600; color:var(--accent-strong);}
+.welcome-main h2{margin:0 0 10px; font-size:32px; font-weight:600; line-height:38px;}
+.welcome-intro{margin:0; font-size:14.5px; line-height:22px; color:var(--text-muted);}
+.welcome-points{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:16px;}
+.welcome-points li{display:flex; align-items:flex-start; gap:14px;}
+.welcome-icon{width:40px; height:40px; flex:none; border-radius:10px; background:var(--accent-soft); color:var(--accent-strong); display:flex; align-items:center; justify-content:center;}
+.welcome-point-title{font-size:14.5px; font-weight:600; line-height:20px;}
+.welcome-point-text{font-size:13.5px; line-height:19px; color:var(--text-muted);}
+.welcome-actions{display:flex; flex-direction:column; gap:10px;}
+.welcome-text-btn{background:transparent; color:var(--accent-strong);}
+.welcome-error{margin:0; padding:10px 12px; font-size:13.5px; line-height:1.45; color:var(--text); background:var(--danger-soft); border:1px solid var(--danger); border-radius:9px; overflow-wrap:anywhere;}
+/* aria-disabled keeps the focus; the busy primary stays fully readable */
+.welcome .btn[aria-disabled="true"]{cursor:default; filter:none;}
+.welcome .btn[aria-disabled="true"]:not(.btn-primary){color:var(--text-muted);}
+#welcomeSignInBtn svg{display:none;}
+#welcomeSignInBtn[aria-busy="true"] svg{display:block;}
+@media (max-width:720px){
+  .welcome-overlay{padding:12px;}
+  .welcome-picture{display:none;}
+  .welcome-main{padding:24px 20px 16px; gap:18px;}
+  .welcome-main h2{font-size:26px; line-height:32px;}
+}
+@media (prefers-reduced-motion: no-preference){
+  .welcome-overlay{animation:welcome-fade .18s ease-out;}
+  .welcome{animation:welcome-rise .22s ease-out;}
+  #welcomeSignInBtn[aria-busy="true"] svg{animation:sync-spin 1.2s linear infinite;}
+}
+@keyframes welcome-fade{from{opacity:0;}}
+@keyframes welcome-rise{from{transform:translateY(8px);}}
+/* Phase 8: restore on a new device, in the welcome's place (same overlay and box) */
+.restore{width:560px; padding:32px;}
+.restore-empty{width:500px;}
+.restore h2{margin:0 0 6px; font-size:28px; font-weight:600; line-height:34px;}
+.restore-empty h2{margin-bottom:8px; font-size:26px; line-height:32px;}
+.restore h2:focus{outline:none;}
+.restore p:not(.restore-note):not(.welcome-error){margin:0 0 14px; font-size:14.5px; line-height:22px; color:var(--text-muted); overflow-wrap:anywhere;}
+.restore strong{font-weight:600; color:var(--text);}
+.restore ul{list-style:none; margin:0; padding:0;}
+.restore .restore-counts{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:22px 0 24px;}
+.restore-counts li{padding:14px 16px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2);}
+.restore-counts span{display:block;}
+.restore-counts .num{font-size:26px; font-weight:600; line-height:32px; overflow-wrap:anywhere;}
+.restore-count-label{font-size:13px; line-height:18px; color:var(--text-muted);}
+.restore h3{margin:0 0 4px; font-family:inherit; font-size:14px; font-weight:600;}
+.restore .restore-devices{margin-bottom:18px; max-height:225px; overflow-y:auto;}
+.restore-devices:focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
+.restore-devices li{display:flex; align-items:center; gap:14px; padding:12px 0;}
+.restore-devices li + li{border-top:1px solid var(--border);}
+.restore-devices svg{color:var(--text-muted);}
+.restore-device-text{flex:1; min-width:0; overflow-wrap:anywhere;}
+.restore-device-name{font-size:14.5px; font-weight:600; line-height:20px;}
+.restore-device-sub{font-size:13px; line-height:18px; color:var(--text-muted);}
+.restore-active{flex:none; padding:4px 10px; font-size:12px; background:var(--success-soft); color:#17704A;}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .restore-active{color:var(--success);} }
+:root[data-theme="dark"] .restore-active{color:var(--success);}
+.restore-note{margin:0; padding:12px 14px; border-radius:9px; background:var(--accent-soft); font-size:13.5px; line-height:20px;}
+.restore .welcome-error{margin-top:14px;}
+.restore-actions{display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-top:24px;}
+.restore-actions .btn-primary svg{display:none;}
+.restore-actions .btn-primary[aria-busy="true"] svg{display:block;}
+.restore-cloud{width:52px; height:52px; margin-bottom:20px; border-radius:13px; background:var(--accent-soft); color:var(--accent-strong); display:flex; align-items:center; justify-content:center;}
+@media (max-width:720px){
+  .restore{padding:24px 20px;}
+  .restore .restore-counts{gap:8px;}
+  .restore-counts li{padding:12px 8px;}
+  .restore-counts .num{font-size:18px; line-height:26px;}
+}
+@media (prefers-reduced-motion: no-preference){
+  .restore-overlay{animation:none;} /* the backdrop is already there */
+  .restore-actions .btn-primary[aria-busy="true"] svg{animation:sync-spin 1.2s linear infinite;}
+}

@@ -153,15 +153,25 @@
 //   that is in this tab's copy (a snapshot's covers can only claim batches
 //   whose ops it contains).
 //
+// PREVIEW (Phase 8, previewRemote): what a Replace would put on this device,
+//   without doing it. The same download as a full pull with fresh cursors
+//   (fetchFullRetrying: newest snapshot + every batch it does not cover), then
+//   the applyRemote merge rule over the ops in memory, plus the device files.
+//   Strictly read-only: only list/read calls to Drive, no local write (the
+//   device identity is read as persisted, never created), no status change,
+//   and the cached bookkeeping is neither loaded nor changed. It works with
+//   sync off and the engine not started, and runs on the queue inside the lock
+//   like compactNow(), so it never overlaps a cycle.
+//
 // ERRORS: 'auth' -> status 'error' (lastError.code 'auth'), no automatic retry
 //   until syncNow/connect succeeds; 'offline' -> status 'offline'; everything
 //   else (429, 403, 5xx, unknown) -> status 'backoff'. Offline and backoff
 //   retry after backoffDelay (5 s doubling to 5 min, with jitter).
 // ---------------------------------------------------------------------------
 
-import { getSyncControl } from './syncStore.js';
-import { syncedCollections } from '../lib/schema.js';
-import { isHlc, parseHlc } from './hlc.js';
+import { getSyncControl, isValidOp } from './syncStore.js';
+import { DOCS, isSyncedPath, syncedCollections } from '../lib/schema.js';
+import { isHlc, parseHlc, compareHlc } from './hlc.js';
 import {
   PROTOCOL_VERSION, batchName, snapshotName, deviceFileName, parseFileName, classifyFiles,
   isBatch, isSnapshot, minCovers, vectorCovers, backoffDelay, fileTime
@@ -205,6 +215,7 @@ export const DEFAULT_INTERVALS = Object.freeze({
   blobRetryMs: 10 * 60 * 1000
 });
 
+const PREVIEW_READERS = 4; // parallel reads of previewRemote()
 const GONE_LIMIT = 1000;
 const REJECTED_LIMIT = 100;
 
@@ -232,6 +243,21 @@ function sameWriter(a, b) {
 
 function clone(v) {
   return JSON.parse(JSON.stringify(v));
+}
+
+/** Runs fn(item, index) over list, at most `limit` at a time; the results keep the order. Rejects with the first error. */
+async function mapLimit(list, limit, fn) {
+  const out = new Array(list.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < list.length) {
+      const i = next++;
+      try { out[i] = await fn(list[i], i); } catch (e) { failed = true; throw e; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+  return out;
 }
 
 /**
@@ -380,8 +406,8 @@ export function createSyncEngine(opts = {}) {
 
   // ---- full pull ------------------------------------------------------------
   // Downloads everything needed (nothing is applied), so Replace can wipe only
-  // after a successful download.
-  async function fetchFull(cur, me, force) {
+  // after a successful download. readers: batches read at the same time.
+  async function fetchFull(cur, me, force, readers = 1) {
     const token = await transport.getStartPageToken();
     const files = await transport.listFiles();
     const { batches, snapshots, devices } = classifyFiles(files);
@@ -401,25 +427,31 @@ export function createSyncEngine(opts = {}) {
       const needed = force || !cur.initialized || Object.keys(snap.covers).some((d) => snap.covers[d] > (cur.maxRead[d] || 0));
       if (needed) { plan.snapshot = snap; covers = snap.covers; }
     }
+    const wanted = [];
     for (const b of batches) {
       if (cur.read[b.file.id] !== undefined) continue;
-      if (covers && b.seq <= (covers[b.deviceId] || 0)) { plan.skipped.push(b); continue; }
+      if (covers && b.seq <= (covers[b.deviceId] || 0)) plan.skipped.push(b);
+      else wanted.push(b);
+    }
+    const loaded = await mapLimit(wanted, readers, async (b) => {
       try {
-        plan.batches.push({ b, data: await transport.readFile(b.file.id) });
+        return { b, data: await transport.readFile(b.file.id) };
       } catch (e) {
         if (classifyError(e) !== 'not_found') throw e;
         plan.missing = true;
+        return null;
       }
-    }
+    });
+    plan.batches = loaded.filter(Boolean);
     return plan;
   }
 
-  async function fetchFullRetrying(cur, me, force) {
+  async function fetchFullRetrying(cur, me, force, readers) {
     let forced = !!force;
     for (let i = 1; ; i++) {
       let plan;
       try {
-        plan = await fetchFull(cur, me, forced);
+        plan = await fetchFull(cur, me, forced, readers);
       } catch (e) {
         if (classifyError(e) === 'not_found' && i < 3) { forced = true; continue; }
         throw e;
@@ -609,6 +641,56 @@ export function createSyncEngine(opts = {}) {
     await applyPlan(plan);
     st.replacePending = false;
     await saveState();
+  }
+
+  // ---- preview (see PREVIEW above) ------------------------------------------
+  // The live docs after a Replace with this plan: ops in applyPlan()'s order, by
+  // applyRemote's rule (a strictly higher hlc wins, so the first of a tie stays).
+  function countPlan(plan) {
+    const best = new Map(); // "<collection>/<id>" -> { collection, kind, hlc }
+    const apply = (ops) => ops.forEach((op) => {
+      if (!isValidOp(op) || !isSyncedPath(op.collection, op.id)) return;
+      const key = op.collection + '/' + op.id;
+      const cur = best.get(key);
+      if (!cur || compareHlc(op.hlc, cur.hlc) > 0) best.set(key, { collection: op.collection, kind: op.kind, hlc: op.hlc });
+    });
+    if (plan.snapshot) apply(plan.snapshot.ops);
+    plan.batches.forEach(({ data }) => { if (isBatch(data)) apply(data.ops); });
+    const counts = { clients: 0, entries: 0, invoices: 0 };
+    let empty = true;
+    best.forEach((op) => {
+      if (op.kind !== 'put') return;
+      empty = false;
+      if (counts[op.collection] !== undefined) counts[op.collection] += 1;
+    });
+    return { counts, empty };
+  }
+
+  async function previewDevices(files) {
+    const own = await control.readPersisted(DOCS.device); // null on a device without an identity; not created here
+    const others = classifyFiles(files).devices.filter((d) => !own || d.deviceId !== own.deviceId);
+    const read = await mapLimit(others, PREVIEW_READERS, async (d) => {
+      try {
+        const info = await transport.readFile(d.file.id);
+        return info && typeof info === 'object' && !Array.isArray(info) ? { d, info } : null;
+      } catch (e) {
+        if (classifyError(e) === 'not_found' || (e && e.code === 'bad_content')) return null;
+        throw e;
+      }
+    });
+    const text = (v) => (typeof v === 'string' ? v : '');
+    const seen = new Set(); // Drive may hold two files of one device: the newest counts
+    return read.filter(Boolean).map(({ d, info }) => {
+      const updated = Date.parse(info.updated);
+      return { id: d.deviceId, name: text(info.name), platform: text(info.platform), lastSeen: Number.isFinite(updated) ? updated : null };
+    }).sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))
+      .filter((x) => !seen.has(x.id) && seen.add(x.id))
+      .map(({ name, platform: on, lastSeen }) => ({ name, platform: on, lastSeen }));
+  }
+
+  async function preview() {
+    const plan = await fetchFullRetrying(freshCursors(), null, true, PREVIEW_READERS);
+    return Object.assign(countPlan(plan), { devices: await previewDevices(plan.files) });
   }
 
   // ---- device file ----------------------------------------------------------
@@ -1167,6 +1249,30 @@ export function createSyncEngine(opts = {}) {
       }));
       chain = p.catch(() => {});
       return p;
+    },
+    /**
+     * What is on Drive, without changing anything here or there (see PREVIEW).
+     * Resolves { counts: { clients, entries, invoices }, empty, devices: [{ name,
+     * platform, lastSeen }] }: the records this device would hold after
+     * connect({ mode: 'replace' }), and the other devices, newest first
+     * (lastSeen: ms or null). empty = "no Billable data": Drive holds no live
+     * synced record at all. Expenses and settings count as data too: someone
+     * who only filled in their business details has something to restore, while
+     * files that hold nothing but deletes (or only device files) do not.
+     * Rejects with the transport error (code 'offline', 'auth', ...).
+     */
+    previewRemote() {
+      const p = chain.then(() => lock(SYNC_LOCK_NAME, preview));
+      chain = p.catch(() => {});
+      return p;
+    },
+    /**
+     * True once this connection's first full download was applied. After
+     * connect({ mode: 'replace' }) false means that nothing was replaced yet
+     * (replacePending: the loop tries again until disconnect()).
+     */
+    hasDownloaded() {
+      return !!(st && st.initialized && !st.replacePending);
     },
     /** Resolves when every queued cycle (and the background receipt download it started) has finished. */
     whenIdle() {

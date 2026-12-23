@@ -1,5 +1,5 @@
 // Drive sync UI (Phase 7, feature 7): the Settings "Sync with Google Drive"
-// card, the nav status dot, the first-sync dialog (Merge / Replace) and the
+// card, the sidebar sync badge (Phase 8), the nav status dot, the first-sync dialog (Merge / Replace) and the
 // duplicate-invoice-number warning. The wiring (engine, account, platform)
 // lives in src/sync/runtime.js; this module only draws it and handles clicks.
 // With sync never set up, the card says so and nothing else changes.
@@ -13,6 +13,7 @@ import { createSyncRuntime, localDataCounts } from '../sync/runtime.js';
 import { groupDuplicateInvoiceNumbers } from '../sync/duplicates.js';
 import { COLLECTIONS, DOCS } from '../lib/schema.js';
 import { syncStatusView, formatAgo, firstSyncAction, duplicateMarks, nextFreeInvoiceNumber } from './syncModel.js';
+import { badgeState } from './onboardingModel.js';
 import { monthLabel } from '../domain/dates.js';
 
 var TICK_MS = 5000;
@@ -21,18 +22,31 @@ var lastState = null;
 var lastEverOn = false;
 var dupSeq = 0;
 var firstModalReturn = null;
+var firstModalDecide = null; // resolves askFirstSync()
 
 function rt(){ return state.sync; }
 function invNo(n){ return '#'+String(n).padStart(4,'0'); }
 
-function currentView(){
+/** The one input behind both syncStatusView and badgeState. */
+function viewInput(){
   var r=rt();
-  if(!r) return syncStatusView({ configured:false });
+  if(!r) return { configured:false };
   var i=r.info;
-  return syncStatusView({
+  return {
     configured:i.configured, everEnabled:i.everEnabled, enabled:r.control ? r.control.isSyncEnabled() : false,
     signedIn:i.signedIn, phase:i.phase, status:r.isRunning() ? r.status() : null, now:Date.now()
-  });
+  };
+}
+
+// Not a live region: the relative time ticks every few seconds.
+function renderBadge(input){
+  var badge=badgeState(input);
+  var el=$('#syncBadge'), text=$('#syncBadgeText');
+  el.dataset.state=badge.state;
+  if(text.textContent!==badge.label) text.textContent=badge.label;
+  el.title='Sync: '+badge.detail;
+  // the accessible name starts with the visible text
+  el.setAttribute('aria-label', badge.label+(badge.detail!==badge.label ? '. '+badge.detail : '')+'. Open sync settings.');
 }
 
 function syncTicker(){
@@ -55,10 +69,12 @@ function renderStatusLine(view){
   }
 }
 
-/** Redraws the card and the nav dot from the runtime. */
+/** Redraws the card, the sidebar badge and the nav dot from the runtime. */
 export function render(){
   var r=rt();
-  var view=currentView();
+  var input=viewInput();
+  var view=syncStatusView(input);
+  renderBadge(input);
   var nav=$('#navSyncBtn');
   nav.hidden=!view.visible;
   nav.dataset.dot=view.dot;
@@ -134,7 +150,8 @@ function fillDeviceName(){
 }
 
 /* ---------------- sign in / first sync ---------------- */
-function signInErrorText(err){
+/** A failed Google sign-in in plain words (a toast here, inside the dialog on the welcome). */
+export function signInErrorText(err){
   var code=err && err.code;
   if(code==='timeout') return 'Sign-in timed out. Try again.';
   if(code==='access_denied') return 'Google sign-in was cancelled.';
@@ -144,32 +161,51 @@ function signInErrorText(err){
   return 'Could not sign in: '+((err && err.message) || 'unknown error');
 }
 
-function afterConnect(status){
+/** The toast after a first sync. */
+export function announceFirstSync(status){
   if(!status) return;
   if(status.state==='idle') toast('Sync is on. This device is up to date with Google Drive.','success');
   else if(status.state==='offline') toast('You\'re offline — sync starts when you\'re back online.');
   else if(status.lastError) toast('Sync error: '+status.lastError.message,'error');
 }
 
-/** Runs the first sync with mode 'merge' | 'replace'. Resolves the engine status. */
-export function connect(mode){
+/**
+ * Runs the first sync with mode 'merge' | 'replace'. Resolves the engine status;
+ * rejects when sync could not start. quiet: no toast (see announceFirstSync).
+ */
+export function startFirstSync(mode, quiet){
   var r=rt(); if(!r) return Promise.resolve(null);
-  return r.connect(mode).then(function(status){ afterConnect(status); fillDeviceName(); return status; })
+  return r.connect(mode).then(function(status){ if(!quiet) announceFirstSync(status); fillDeviceName(); return status; });
+}
+
+/** startFirstSync with a failure shown as a toast (resolves null then). */
+export function connect(mode){
+  return startFirstSync(mode)
     .catch(function(err){ toast('Could not start sync: '+((err && err.message)||'unknown error'),'error'); return null; });
 }
 
 function decideFirstSync(next){
   if(next==='resume'){ toast('Signed in. Sync resumed.','success'); return Promise.resolve(); }
   if(next==='merge') return connect('merge');
-  return openFirstSyncDialog();
+  return askFirstSync().then(function(mode){ if(mode) return connect(mode); });
 }
 
-/** Click handler for every "Sign in" button: account sign-in first (web: still inside the click). */
-export function signIn(){
-  var r=rt(); if(!r) return Promise.resolve();
+/**
+ * Google sign-in only; the account's signIn() runs synchronously (web: inside
+ * the click). Resolves the next step ('resume' | 'merge' | 'ask'); rejects with
+ * an error for signInErrorText().
+ */
+export function startSignIn(){
+  var r=rt(); if(!r) return Promise.reject(Object.assign(new Error('Sync is not available'), { code:'not_configured' }));
   var p=r.signIn();
   fillDeviceName();
-  return p.then(decideFirstSync).catch(function(err){ toast(signInErrorText(err),'error'); });
+  return p;
+}
+
+/** Click handler for the Settings "Sign in" buttons. */
+export function signIn(){
+  if(!rt()) return Promise.resolve();
+  return startSignIn().then(decideFirstSync).catch(function(err){ toast(signInErrorText(err),'error'); });
 }
 
 function turnOnSync(){
@@ -179,18 +215,22 @@ function turnOnSync(){
   }).catch(function(err){ toast('Could not start sync: '+err.message,'error'); });
 }
 
-function openFirstSyncDialog(){
+/** The Merge / Replace dialog. Resolves 'merge', 'replace' (confirmed) or null (cancelled); starts nothing itself. */
+export function askFirstSync(){
   return localDataCounts(state.store).then(function(counts){
     $('#syncMergeSettingsWarn').hidden=!counts.settings;
     firstModalReturn=document.activeElement;
     $('#syncFirstModal').hidden=false;
     $('#syncMergeBtn').focus();
+    return new Promise(function(resolve){ firstModalDecide=resolve; });
   });
 }
-function closeFirstSyncDialog(){
+function closeFirstSyncDialog(mode){
   $('#syncFirstModal').hidden=true;
   var back=firstModalReturn; firstModalReturn=null;
   if(back && back.focus && document.body.contains(back) && !back.closest('[hidden]')) back.focus();
+  var decide=firstModalDecide; firstModalDecide=null;
+  if(decide) decide(mode);
 }
 
 var REPLACE_CONFIRM='Replace this device\'s data with the Drive copy? Every client, time entry, expense, invoice and the settings on this device are deleted and replaced by what is on Google Drive. Anything that is only on this device is lost. This can\'t be undone.';
@@ -305,11 +345,17 @@ export function renumberInvoice(id){
 }
 
 /* ---------------- boot ---------------- */
+/** Settings, scrolled to and focused on the sync card (sidebar badge and nav dot). */
+export function openSyncSettings(){
+  goToView('settings');
+  var card=$('#syncCard'); if(!card) return;
+  if(card.scrollIntoView) card.scrollIntoView({ block:'start' });
+  card.focus({ preventScroll:true });
+}
+
 export function bind(){
-  $('#navSyncBtn').addEventListener('click', function(){
-    goToView('settings');
-    var card=$('#syncCard'); if(card && card.scrollIntoView) card.scrollIntoView({ block:'start' });
-  });
+  $('#navSyncBtn').addEventListener('click', openSyncSettings);
+  $('#syncBadge').addEventListener('click', openSyncSettings);
   $('#syncSignInBtn').addEventListener('click', function(){ signIn(); });
   $('#syncSignInAgainBtn').addEventListener('click', function(){ signIn(); });
   $('#syncTurnOnBtn').addEventListener('click', function(){ turnOnSync(); });
@@ -318,16 +364,16 @@ export function bind(){
   $('#syncDeviceNameSaveBtn').addEventListener('click', function(){ saveDeviceName(); });
   $('#syncDeviceName').addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); saveDeviceName(); } });
 
-  $('#syncMergeBtn').addEventListener('click', function(){ closeFirstSyncDialog(); connect('merge'); });
+  $('#syncMergeBtn').addEventListener('click', function(){ closeFirstSyncDialog('merge'); });
   $('#syncReplaceBtn').addEventListener('click', function(){
     $('#syncFirstModal').hidden=true;
     confirmDialog(REPLACE_CONFIRM).then(function(ok){
-      if(ok){ closeFirstSyncDialog(); connect('replace'); }
+      if(ok) closeFirstSyncDialog('replace');
       else { $('#syncFirstModal').hidden=false; $('#syncReplaceBtn').focus(); }
     });
   });
   $('#syncFirstCancelBtn').addEventListener('click', function(){
-    closeFirstSyncDialog();
+    closeFirstSyncDialog(null);
     toast('Sync is not on yet. Use "Turn on sync" in Settings when you\'re ready.');
   });
   $('#syncFirstModal').addEventListener('keydown', function(e){

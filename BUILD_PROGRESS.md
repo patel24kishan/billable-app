@@ -69,3 +69,47 @@ Feature 1 (spike) needs credentials that only the user can create, so features 2
 - 2026-12-07 plan.md: appended Phase 8 (first-run onboarding + guided tour) from the approved canvas designs, by user request. Not started.
 - 2026-12-23 Phase 7 resumed at feature 9. The baseline run failed 2 of 759 (`sync-int-app.test.js`, scenarios 3 and 7), every time. Cause: vitest loads `.env.local`, which has held a real web client ID since 2026-12-06, so the booted test app had sync configured. Not a product bug: with the variable blank, 759 pass. Fix: `vitest.config.js` pins `VITE_GOOGLE_WEB_CLIENT_ID` to blank; no test was changed.
 - 2026-12-23 Feature 9 installer rebuild verified by main: `npm test` 10x → 63 files / 759 passed; build ok; dev smoke OK; `npm run dist` ok; packaged smoke (`release/win-unpacked/Billable.exe`) OK. The asar holds only `dist/`, `electron/` and `package.json`. `release/Billable-Setup-1.0.0.exe`: 120,820,747 bytes, unsigned, SHA-256 `5d65110521fa2905c81dd48f29f4f162d7f39c4f203dc6c7050c8e922918a094`. The installer itself was not run. Phase 7 is complete.
+
+---
+
+# Build progress: Phase 8 (first-run onboarding and guided tour)
+
+Log only. The blueprint is `plan.md` → "Phase 8". Branch: `feature/drive-sync`. Approved design (2026-12-23): canvas "Billable onboarding and guided tour", https://claude.ai/artifact/6nxGqg2phdgxrpGP7cjM2G. It replaces the canvas linked in `plan.md`, which could not be opened.
+
+## Baseline
+- Commit `87af61b`: 63 files, 759 tests, all passing (2026-12-23). No pre-existing failures.
+
+## Features
+
+| # | Feature | Acceptance (from plan.md) | Status | Model |
+|---|---|---|---|---|
+| 1 | Onboarding state | `local/onboarding` doc, `DOCS.onboarding`, pure `shouldShowWelcome`, `checklistItems`, `nextTourStep`, `badgeState`; never syncs | unit-tested | sonnet |
+| 2 | Sidebar sync badge | Synced · Ns ago / Syncing… / Offline / This device only; follows engine status; click opens Settings → Sync | unit + integration tested | sonnet; int tests opus |
+| 3 | Welcome popup | canvas markup, three actions, first-run detection, skipped for existing users | unit + integration tested | opus |
+| 4 | Restore flow | read-only `previewRemote()`; counts, devices, empty Drive, Back; Replace on confirm | unit-tested; integration tests next | opus |
+| 5 | Guided tour | spotlight, 5 steps, Skip, Back/Next, Finish / Turn on sync, Replay in Settings, repositions on resize | pending | opus |
+| 6 | Checklist | data-driven ticks, progress, Start links, sync banner, dismiss, live updates | pending | sonnet |
+| 7 | Polish and verification | dark theme, keyboard only, reduced motion, desktop rebuild; real-account run needs the user | pending | main |
+
+## Assumptions
+- The plan's tour checkbox ("if the box is ticked") is not defined anywhere, so it is left out; the tour starts by itself on a first run. Accepted with the design.
+- The receipt icon replaces the 🧾 emoji, and the badge replaces the rail footer text, as drawn.
+- The badge has only the plan's four states. Paused, error and signed-out-while-on all show "Offline", with the real reason in the tooltip and accessible name; the Phase 7 nav dot stays in the DOM for errors.
+- Phone-width layouts are not drawn; they follow the app's existing 720 px breakpoint.
+
+## Log
+- 2026-12-23 Feature 1 verified by main: 64 files / 779 passed; diff reviewed, no changes needed.
+- 2026-12-23 Feature 2 verified by main: 66 files / 796 passed; build ok; badge looked at in Electron at 1280 px (scrolled) and 420 px. New reusable harness `tests/helpers/onboardingApp.js`.
+- 2026-12-23 Feature 3 verified by main: 68 files / 858 passed; build ok; smoke OK; popup looked at in Electron (light, dark, 1024x560). While checking it, the subagent clicked the Google button once in a real browser: Google's script loaded and its popup closed at once, no account was used. Suggestion (not done): `renderInvoices` should tolerate a synced invoice without `totalHours`.
+- 2026-12-23 Feature 4 verified by main: 70 files / 908 passed; build ok; smoke OK; engine, runtime and controller diffs reviewed. The cumulative integration tests (features 1–4) are not written yet. Back from the Restore screen keeps the Google sign-in, because signing out revokes the grant for the user's other devices; Back from the empty screen forgets it, so another account can be picked. Known small gap: Back pressed in the instant an automatic retry starts can still let that restore complete, with sync off.
+- Hand-off for features 5–7. The local design renders are not in Git; these are the approved values (canvas above):
+  - **Tour:** scrim `rgba(10,12,18,.58)` light, `rgba(4,5,9,.7)` dark. Spotlight: 2 px ring `#7C93FF` (dark `#98ABFF`), 6 px around the target, 18 px radius (14 for the badge), dimming by a large box-shadow. Coach mark: 400 px, caret, "Step N of 5", "Skip tour" (not on step 5), Fraunces 21 title, body, 5 progress bars, Back (not on step 1) / Next.
+    1. Settings, business details card: "Add your business details" / "Your name and email go at the top of every invoice. Fill them in once, and Billable reuses them."
+    2. Clients, add-client card: "Add the people you bill" / "Each client keeps their own hours, expenses and invoices. A name is enough to start."
+    3. Track, timer card: "Track time as you work" / "Pick a client and start the timer. If you forget, log the hours by hand just below."
+    4. Invoices, generate card: "Turn a month into an invoice" / "Choose a client and a month, check the preview, then save the PDF. Tax is worked out for you."
+    5. Sidebar badge, coach mark to its right: "Pick up where you left off" / "This badge shows whether your work is synced. Turn on sync, then open Billable on the web or another computer to carry on there." Buttons: Back, Finish, Turn on sync (hidden when sync is on).
+  - **Tour start:** `finishWelcome()` stores `tourStep: 1`. Start from `onOnboardingChange` when it becomes 1, and from `getOnboarding()` at boot. The success toast after a restore must not be hidden by the tour.
+  - **Checklist:** Track screen, right column 332 px (left about 608 px at 1280 wide). Blue `#3452E1` banner "Sync desktop and web" / "Keep the same clients, hours and invoices on both, through your own Google Drive." with a white "Turn on sync". Card "Get set up" with × ("Dismiss the getting-started list"), "2 of 5 done", 6 px green bar, five 48 px rows: done = green check and strikethrough; next = accent-soft row with a Start button. `state.entries` is a filtered, limited list, so count from the store.
+  - **Polish:** at 720 px and below, the brand mark and name are pushed apart; keep them together.
+  - The Windows installer (`npm run dist`) and the real-account run need the user's PC.

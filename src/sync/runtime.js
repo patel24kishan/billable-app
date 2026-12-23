@@ -198,10 +198,19 @@ export function createSyncRuntime({ store, win = typeof window !== 'undefined' ?
         setPhase('idle');
       }
     },
+    /** What is on Drive, read-only (engine.previewRemote): works after the sign-in with sync still off. */
+    previewRemote() {
+      return engine ? engine.previewRemote() : Promise.reject(Object.assign(new Error('Google sign-in is not set up'), { code: 'not_configured' }));
+    },
     /** Sync off (data kept), engine stopped, Google sign-in revoked. */
     async signOut() {
       if (!engine) return;
       await engine.disconnect();
+      await rt.forgetAccount();
+    },
+    /** The Google sign-in alone, for a device where sync is off: revoked and forgotten; no sync doc is written. */
+    async forgetAccount() {
+      if (!engine) return;
       stop();
       info.signedIn = false;
       info.email = null;
