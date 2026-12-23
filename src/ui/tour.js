@@ -26,7 +26,7 @@ var STEPS=[
 var SPOT_PAD=6;     // the spotlight's room around the target
 var SPOT_RADIUS=18;
 
-var tour=null;      // while on screen: { step, view, scroll, close, observer, unwatchSync }
+var tour=null;      // while on screen: { step, view, scroll, width, close, observer, unwatchSync }
 var storedStep=null; // the stored tourStep as last seen: only null -> a step starts a tour
 
 function page(){ return document.documentElement; }
@@ -111,8 +111,11 @@ function showTarget(){
 }
 
 function onResize(){
-  var r=$(current().target).getBoundingClientRect();
-  if(r.bottom<=0 || r.top>=viewport().height) reveal(); // the new layout moved it off the screen
+  var r=$(current().target).getBoundingClientRect(), width=viewport().width;
+  // Another width is another layout, which can leave the target half off the screen. Not on every
+  // resize: a phone's address bar changes the height while the user scrolls.
+  if(width!==tour.width || r.bottom<=0 || r.top>=viewport().height) reveal();
+  tour.width=width;
   position();
 }
 
@@ -120,7 +123,7 @@ function onResize(){
 function open(step){
   if(tour) return;
   storedStep=step;
-  tour={ step:step, view:$('.view.active').id.slice('view-'.length), scroll:page().scrollTop, close:null, observer:null, unwatchSync:null };
+  tour={ step:step, view:$('.view.active').id.slice('view-'.length), scroll:page().scrollTop, width:viewport().width, close:null, observer:null, unwatchSync:null };
   draw();
   $('#tour').hidden=false;
   // .app is not inert: the scrim catches the clicks and the trap keeps the keyboard in

@@ -397,6 +397,20 @@ describe('position', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('brings a half-hidden target back when the width changes, not when only the height does', async () => {
+    const calls = [];
+    Element.prototype.scrollIntoView = function () { calls.push(this.id); };
+    await firstRun();
+    expect(calls).toEqual([]);
+    rects.bizCard = rect(16, 700, 358, 400); // stacked: only its top is on screen
+    size(1280, 760);
+    window.dispatchEvent(new Event('resize'));
+    expect(calls).toEqual([]);
+    size(390, 760);
+    window.dispatchEvent(new Event('resize'));
+    expect(calls).toEqual(['bizCard']);
+  });
+
   it('animates only when motion is welcome', () => {
     const css = readFileSync('src/style.css', 'utf8').split('/* Phase 8: guided tour.')[1].split('/* Phase 8:')[0];
     const [always, motion] = css.split('@media (prefers-reduced-motion: no-preference)');

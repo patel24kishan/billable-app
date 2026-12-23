@@ -75,7 +75,6 @@ button{font-family:inherit;}
   .main{padding:20px 16px 50px;}
   .app{flex-direction:column;}
   .rail{width:auto; flex:none; flex-direction:column; align-items:stretch; padding:14px 14px 10px; gap:10px;}
-  .brand{justify-content:space-between;}
   .nav{flex-direction:row; flex-wrap:wrap; gap:4px;}
   .nav-item{flex:1 1 auto; justify-content:center; padding:9px 10px;}
   .rail-timer{margin-top:0;}
