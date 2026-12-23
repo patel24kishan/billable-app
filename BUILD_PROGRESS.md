@@ -88,7 +88,7 @@ Log only. The blueprint is `plan.md` → "Phase 8". Branch: `feature/drive-sync`
 | 3 | Welcome popup | canvas markup, three actions, first-run detection, skipped for existing users | unit + integration tested | opus |
 | 4 | Restore flow | read-only `previewRemote()`; counts, devices, empty Drive, Back; Replace on confirm | unit + integration tested | opus |
 | 5 | Guided tour | spotlight, 5 steps, Skip, Back/Next, Finish / Turn on sync, Replay in Settings, repositions on resize | unit + integration tested | opus |
-| 6 | Checklist | data-driven ticks, progress, Start links, sync banner, dismiss, live updates | pending | sonnet |
+| 6 | Checklist | data-driven ticks, progress, Start links, sync banner, dismiss, live updates | unit-tested; integration tests next | sonnet |
 | 7 | Polish and verification | dark theme, keyboard only, reduced motion, desktop rebuild; real-account run needs the user | pending | main |
 
 ## Assumptions
@@ -106,6 +106,7 @@ Log only. The blueprint is `plan.md` → "Phase 8". Branch: `feature/drive-sync`
 - 2026-12-23 Feature 4 integration tests verified by main: `tests/integration/onboarding8-restore-app.test.js`, 15 tests; 71 files / 922 passed + the Windows-only one. No app bugs found.
 - 2026-12-23 Feature 5 verified by main: 72 files / 954 passed + the Windows-only one; build ok; diff reviewed; all five steps looked at in Chromium (1280x800 light and dark, 1024x560, 390x844). The tour does not make `.app` inert (existing tests need it usable once the welcome closes): the scrim blocks clicks and the focus trap keeps the keyboard in. On low windows the coach mark covers the lower part of the target. Wording not in the design, to confirm: the Settings card "Guided tour" / "Five short steps through the main screens." and the toast when the end of the tour cannot be stored. The approved step 5 text still says "Turn on sync" when sync is already on.
 - 2026-12-23 Feature 5 integration tests verified by main: `tests/integration/onboarding8-tour-app.test.js`, 15 tests; 73 files / 969 passed + the Windows-only one. No app bugs found.
+- 2026-12-23 Feature 6 verified by main: 74 files / 991 passed + the Windows-only one; build ok; diff reviewed; looked at in Chromium (1280 light and dark, 1024, 390, with the tour on top, dismissed = unchanged from before). Main fixed a race in one of the new unit tests (it read a listener's list before the listener had run; the app was right). Two columns from 1140 px; below that the checklist stacks above the timer. A resumed tour now switches off the browser's scroll restoration, which hid the target after a reload. To do in feature 7: during the tour, a window that gets narrower can leave the target partly below the fold.
 - Hand-off for features 5–7. The local design renders are not in Git; these are the approved values (canvas above):
   - **Tour:** scrim `rgba(10,12,18,.58)` light, `rgba(4,5,9,.7)` dark. Spotlight: 2 px ring `#7C93FF` (dark `#98ABFF`), 6 px around the target, 18 px radius (14 for the badge), dimming by a large box-shadow. Coach mark: 400 px, caret, "Step N of 5", "Skip tour" (not on step 5), Fraunces 21 title, body, 5 progress bars, Back (not on step 1) / Next.
     1. Settings, business details card: "Add your business details" / "Your name and email go at the top of every invoice. Fill them in once, and Billable reuses them."

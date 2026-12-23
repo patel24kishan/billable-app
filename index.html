@@ -44,6 +44,49 @@
         <button class="link" onclick="goToView('settings')">Open Settings →</button>
       </div>
 
+      <!-- Phase 8: getting-started checklist, src/ui/checklist.js. First in the source: it stacks above the timer. -->
+      <aside class="checklist" id="checklist" aria-label="Getting started" hidden>
+        <div class="checklist-sync" id="checklistSync">
+          <h2>Sync desktop and web</h2>
+          <p>Keep the same clients, hours and invoices on both, through your own Google Drive.</p>
+          <button type="button" class="btn" id="checklistSyncBtn">Turn on sync</button>
+        </div>
+        <div class="card checklist-card">
+          <div class="checklist-head">
+            <h2 class="card-title">Get set up</h2>
+            <button type="button" class="btn-icon" id="checklistDismissBtn" aria-label="Dismiss the getting-started list"><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+          </div>
+          <p class="checklist-count" id="checklistCount"></p>
+          <div class="checklist-bar" aria-hidden="true"><span id="checklistBar"></span></div>
+          <ul class="checklist-list">
+            <li class="checklist-item" data-item="business">
+              <span class="checklist-mark" aria-hidden="true"><svg focusable="false" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+              <span class="checklist-text"><span class="checklist-label"></span><span class="sr-only checklist-done-text" hidden> Done</span></span>
+              <button type="button" class="btn btn-primary checklist-start" hidden>Start</button>
+            </li>
+            <li class="checklist-item" data-item="client">
+              <span class="checklist-mark" aria-hidden="true"><svg focusable="false" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+              <span class="checklist-text"><span class="checklist-label"></span><span class="sr-only checklist-done-text" hidden> Done</span></span>
+              <button type="button" class="btn btn-primary checklist-start" hidden>Start</button>
+            </li>
+            <li class="checklist-item" data-item="hours">
+              <span class="checklist-mark" aria-hidden="true"><svg focusable="false" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+              <span class="checklist-text"><span class="checklist-label"></span><span class="sr-only checklist-done-text" hidden> Done</span></span>
+              <button type="button" class="btn btn-primary checklist-start" hidden>Start</button>
+            </li>
+            <li class="checklist-item" data-item="invoice">
+              <span class="checklist-mark" aria-hidden="true"><svg focusable="false" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+              <span class="checklist-text"><span class="checklist-label"></span><span class="sr-only checklist-done-text" hidden> Done</span></span>
+              <button type="button" class="btn btn-primary checklist-start" hidden>Start</button>
+            </li>
+            <li class="checklist-item" data-item="sync">
+              <span class="checklist-mark" aria-hidden="true"><svg focusable="false" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+              <span class="checklist-text"><span class="checklist-label"></span><span class="sr-only checklist-done-text" hidden> Done</span></span>
+              <button type="button" class="btn btn-primary checklist-start" hidden>Start</button>
+            </li>
+          </ul>
+        </div>
+      </aside>
       <div class="card" id="timerCard">
         <div id="timerIdle">
           <div class="grid-2">

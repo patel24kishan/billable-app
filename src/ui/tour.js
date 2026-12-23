@@ -203,5 +203,8 @@ export function bind(){
 export function init(){
   onOnboardingChange(onChange);
   var o=getOnboarding();
-  if(o.welcomeSeen && o.tourStep) open(o.tourStep);
+  if(!o.welcomeSeen || !o.tourStep) return;
+  // After a reload the browser would put the old scroll position back over the tour's own.
+  if('scrollRestoration' in window.history) window.history.scrollRestoration='manual';
+  open(o.tourStep);
 }

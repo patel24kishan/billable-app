@@ -342,3 +342,39 @@ tr.dup-row td{background:var(--warn-soft);}
 @media (prefers-reduced-motion: no-preference){
   .tour{animation:welcome-fade .18s ease-out;}
 }
+/* Phase 8: getting-started checklist, the right column of the Track screen */
+.checklist{margin-bottom:18px;}
+.checklist-sync{margin-bottom:18px; padding:20px 22px; border-radius:14px; background:#3452E1; color:#fff; box-shadow:var(--shadow);} /* the same blue in both themes */
+.checklist-sync h2{margin:0 0 4px; font-family:inherit; font-size:15px; font-weight:600;}
+.checklist-sync p{margin:0 0 14px; font-size:13.5px; line-height:20px; text-wrap:pretty;}
+.checklist-sync .btn{background:#fff; color:#2740B8;}
+.checklist-sync .btn:focus-visible{outline:2px solid #fff; outline-offset:2px;}
+.checklist-card{padding:14px 14px 14px;}
+.checklist-head{display:flex; align-items:center; justify-content:space-between; gap:8px; padding-left:8px;}
+.checklist-head h2{margin:0; font-family:inherit;}
+.checklist-head .btn-icon{min-width:44px; min-height:44px; margin:-4px -4px -4px 0; color:var(--text-muted);}
+.checklist-count{margin:0 8px 8px; font-size:12.5px; color:var(--text-muted);}
+.checklist-bar{height:6px; margin:0 8px 12px; border-radius:3px; background:var(--border); overflow:hidden;}
+.checklist-bar span{display:block; height:100%; border-radius:3px; background:var(--success);}
+.checklist-list{list-style:none; margin:0; padding:0;}
+.checklist-item{display:flex; align-items:center; gap:10px; min-height:48px; padding:2px 2px 2px 8px; border-radius:9px; font-size:13.5px; line-height:18px;}
+.checklist-item.next{background:var(--accent-soft); font-weight:600;}
+.checklist-mark{flex:none; width:20px; height:20px; border-radius:50%; border:2px solid var(--text-faint); display:flex; align-items:center; justify-content:center;}
+.checklist-mark svg{display:none;}
+.done .checklist-mark{border-color:var(--success); background:var(--success); color:var(--surface);}
+.done .checklist-mark svg{display:block;}
+.next .checklist-mark{border-color:var(--accent);}
+.checklist-text{flex:1; min-width:0;}
+.done .checklist-label{text-decoration:line-through; color:var(--text-muted);}
+.checklist-start{flex:none; padding:0 14px; font-size:13px;}
+/* Two columns where the forms still have room beside 332 px; the screen is wider only then.
+   A float, not a wrapper: the Track cards stay direct children of the view. */
+@media (min-width:1140px){
+  .main:has(#view-track.active #checklist:not([hidden])){max-width:1336px;} /* 980 + the column and its gap */
+  #view-track.active{display:flow-root;}
+  .checklist{float:right; width:332px; margin-bottom:0;}
+  #checklist:not([hidden]) ~ .card{margin-right:356px;}
+}
+@media (prefers-reduced-motion: no-preference){
+  .checklist-bar span{transition:width .2s ease-out;}
+}
