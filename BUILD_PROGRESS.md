@@ -1,0 +1,69 @@
+# Build progress: Phase 7 (Google Drive sync)
+
+Log only. The blueprint is `plan.md` → "Phase 7: Google Drive sync". Branch: `feature/drive-sync`.
+
+## Baseline
+- Commit `bfd1792`, which only adds docs and the plan on top of the last gated code commit `869e3ff` (Step 17).
+- `npm test`: 39 files, 321 tests, all passing. This is the last full-gate result at `869e3ff`, repeated 10 times then. Commits since are docs-only.
+- `npm run build`: passes.
+- No pre-existing failures.
+
+## Feature order and status
+
+| # | Feature (plan.md Phase 7 step) | Status | Model | Notes |
+|---|---|---|---|---|
+| 0 | Branch + setup guide | done (bfd1792) | main | `docs/sync/google-cloud-setup.md`; `sync.config.local.json` git-ignored |
+| 1 | Spike (go/no-go): shared appDataFolder, `changes.list`, latency | **done (GO)** | — | 2026-12-06 real account: desktop (Electron, isolated profile) + web (Chrome, localhost:5173) share the appDataFolder; edits sync both ways in ~5 s. No fallback needed. |
+| 2 | Sync-ready data layer (HLC, device id, tombstones, outbox, `applyRemote`) | unit + integration tested, committed fbb31d7 | opus | 42 files / 371 tests (321 old untouched + 50 new); suite run by main 2x + implementer 6x; build ok |
+| 3 | Sync engine (pure): ops/batches, LWW+tombstones, pull/push, compaction, duplicate invoice numbers | unit + integration tested, 2b808a2 + int tests | opus | 47 files / 431 tests; main ran suite 2x after unit, 2x after integration |
+| 4 | Drive transport (REST) + web GIS auth | unit + integration tested | sonnet | 50 files / 474; integration = REST contract test running the real engine (F3) on the real store (F2) through REST transports over a fake HTTP Drive |
+| 5 | Desktop auth + IPC (loopback PKCE, safeStorage, `driveProxy`) + smoke with fake Drive | unit + integration tested | opus | 54 files / 586; smoke OK with new sync checks; integration = sync5-desktop-bridge (renderer bridge + REST transport + engine + store over an in-process proxy) + smoke end-to-end against a fake Drive HTTP server |
+| 6 | Receipts as Drive blobs | unit + integration tested | opus | 58 files / 627; smoke OK; one review round (invoice receipts as refs, size-aware batches, op_too_large) |
+| 7 | UI: Sync card, status dot, first-sync dialog, pull-before-generate, duplicate warning | unit + integration tested | opus | 60 files / 654; smoke OK; integration = 14 app-level tests over the real IPC handlers + proxy + fake HTTP Drive + second device |
+| 8 | Protocol spec + conformance vectors | done, 41e633e | opus | 61 files / 728; 73 vectors run against the real modules |
+| 9 | End-to-end with the user's account + installer rebuild | pending (needs user) | main | |
+
+## Reorder note
+Feature 1 (spike) needs credentials that only the user can create, so features 2–4 go first. They are platform-neutral and tested against a fake Drive. If the spike fails (appDataFolder not shared across client IDs), only the folder/scope choice in the transport changes (fallback in plan.md: a visible folder with `drive.file`). The engine is unaffected.
+
+## Log
+- Feature 2 dispatched (opus, `sync-step2`).
+- Feature 2 verified by main: `npx vitest run` 2x → 42 files, 371 passed, no errors; build ok. Diff reviewed: localStore writes go through one atomic `commit()` with an internal write hook (symbol-keyed, not on the public API). With sync off, behaviour is unchanged.
+- Assumptions recorded (conservative readings of plan.md):
+  - `schemaVersion` and `_hlc` are stamped only while sync is on.
+  - A put newer than a delete re-creates the doc.
+  - A remote clock more than 24 h in the future is not adopted, but the op is still applied by its full HLC (documented limit).
+- Feature 3 dispatched (opus, `sync-step3`). Open points from feature 2 are assigned to it:
+  - a Replace-mode wipe primitive;
+  - a tombstone pruning threshold based on every device's progress plus a grace period;
+  - debounced push from the outbox;
+  - batching by time window.
+- Feature 3 verified by main: 46 files / 424 passed, run 2x; build ok. Two additive syncStore methods (`removeTombstones`, `wipeSyncedData`). Committed as 2b808a2.
+- Integration tests for features 2+3 (opus, `sync-int3`): `tests/integration/sync-int-app.test.js`, 7 scenarios through the real app UI with a second headless device and a shared fake Drive. Main ran 47 files / 431 passed, 2x. No bugs found.
+- Open product decision for feature 7 (flag to the user): with Merge, a device's never-synced `settings/main` overwrites the Drive settings. Default: warn about it in the first-sync dialog.
+- Feature 4 dispatched.
+- Feature 4 verified by main: 50 files / 474 passed, 2x; build ok. The GIS script is referenced only in googleWebAuth.js (lazy). Integration coverage of 2+3+4 comes from sync4-rest-contract.test.js (engine + store + REST over fake HTTP), which I accepted as the cumulative integration test for this feature.
+- Feature 5 dispatched (opus).
+- Feature 5 verified by main: 54 files / 586 passed, 3x; build ok; `node scripts/smoke.mjs` gives SMOKE OK with sync-signin, sync-proxy-validation, sync-engine and sync-signout checks. Diff reviewed: tokens stay in main, CSP unchanged, proxy is allowlisted.
+- Suggestion (not in plan.md, not done): the smoke hook loads whenever a desktop page URL has `?smoke=1`. Harden later by also requiring a flag from main, so a page that navigates itself to `?smoke=1` cannot trigger it. The risk is low, since it would need script execution in the renderer.
+- Feature 6 next (receipts as Drive blobs). Proxy allowlist note from F5: only JSON or multipart string bodies up to 10 MB.
+- Feature 6: model changed sonnet→opus, because it touches the engine contract and the data model. Main sent it back once: invoice ops embedded receipt bytes, which could exceed the 10 MB proxy cap and block sync. Fixed with invoice receipt refs, size-aware batch splitting (8 MB) and op_too_large handling. Main verified 58 files / 627, 2x; build ok; smoke OK. Plan's "receipt images stored once by content hash" was read as covering all receipt images, invoices included.
+- Feature 7 dispatched (opus).
+- Feature 7 verified by main: 60 files / 654, 2x; build ok; smoke OK. Accepted additions:
+  - Generate refuses to proceed when the forced pull changed the previewed rows, and refreshes the preview instead. This is a conservative reading of "forced pull before Generate".
+  - `engine.announceDevice()`, so a device rename propagates promptly.
+- Feature 8 dispatched (opus).
+- Feature 8 verified by main: 61 files / 728, 2x. The spec review found 2 defects in features 2 and 3, now being fixed (opus, `sync-fix1`):
+  - (1) a local write can lose to a remote op stamped more than 24 h in the future → rule: a local write must exceed the doc's current clock;
+  - (2) two web tabs can reserve the same batch seq → serialise sync cycles per store with a lock (Web Locks API on the web).
+  Two more are documented only in spec section 17: v2 snapshot naming must use new prefixes, and the HLC width overflows in the year 2286.
+- Fixes verified by main: 63 files / 759, 3x; build ok; smoke OK. Committed.
+  - Accepted two beyond-brief changes as necessary for correctness: a full store reload when another tab has run, and an outbox rescue.
+  - Remaining documented limit: two tabs share one deviceId, so equal clock strings within the same millisecond are possible in theory.
+  - Suggestion (not done): a per-tab clock suffix.
+- Next: feature 1 (spike) and feature 9 (E2E). Both are blocked on the user's Google Cloud client IDs. Features 2–8 are complete.
+- User decision (2026-12-05): keep the hidden appDataFolder. Ask the user again about a visible named folder after the real-account test passes. Config templates created (git-ignored): sync.config.local.json and .env.local, both still holding placeholders.
+- 2026-12-06 Feature 1 spike PASSED on the user's real Google account. Config files validated (desktop ID + secret, web ID; webClientId key removed from the JSON because the desktop never reads it). Desktop ran via `electron . --user-data-dir=<scratchpad>` so real %APPDATA%\billable stayed untouched (mtime verified). Desktop and web client IDs see the same appDataFolder; `changes.list` with spaces=appDataFolder works; observed latency ~5 s in both directions. Next: ask user about a visible named folder (per their decision), then feature 9 E2E scenarios.
+- 2026-12-06 User decision (final): keep the hidden appDataFolder (drive.appdata). The visible-folder fallback is dropped.
+- 2026-12-06 Feature 9 manual E2E on the real account: all 4 passed (offline edits, same-record conflict, delete vs edit, duplicate invoice number warning). Remaining for F9: installer rebuild. User next asked for first-run popup + guided tutorial mockups (design only, no code yet).
+- 2026-12-07 plan.md: appended Phase 8 (first-run onboarding + guided tour) from the approved canvas designs, by user request. Not started.

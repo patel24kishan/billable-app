@@ -356,3 +356,102 @@ Each step: implementer agent, then unit tests plus the cumulative suite, then ar
 - **Lost edits:** last writer wins per document. If two devices edit the same record within the same few seconds, one edit is lost. This is documented and rare for one person.
 - **Who can read the data:** it sits unencrypted in your Drive app folder. Google can read it; other apps cannot. End-to-end encryption with a passphrase can come later.
 - **Branches:** I'll leave the interrupted "merge into master" alone unless you ask again.
+
+---
+
+# Phase 8: First-run onboarding and guided tour (branch feature/drive-sync, added by your request)
+
+## Context
+Sync now works across the desktop app and the web app (Phase 7, tested on the real account on 2026-12-06). New users need to learn on first launch that Billable can sync, and returning users on a new device need an easy way to bring their data over. The approved designs live on the canvas **"Billable onboarding: sync across web and desktop"** (https://claude.ai/artifact/UMTR3ALsZraSbmz45AdKB1), which has four screens. That canvas is the visual source of truth: copy, layout and colors come from it.
+
+Applies to both the web app and the desktop app (same renderer code). Uses the app's existing tokens (`--accent` #3452E1, `--success` #1E8E5A, rail #171B26, IBM Plex Sans / Fraunces / IBM Plex Mono), and light and dark themes both.
+
+## Screens (from the canvas)
+1. **Welcome popup (first launch).** A two-panel dialog over the app.
+   - Left (dark) panel: the Billable mark, a picture of the same entries in the desktop app and the web app with a green sync badge between them, and the caption "Logged on your desktop. On the web about 5 seconds later."
+   - Right panel:
+     - Eyebrow "Welcome to Billable", headline "Your billing, in sync on every device", and the intro line.
+     - Three points, in this order:
+       - **Track work for every client**: "Manage invoices in one click."
+       - **Works offline**: "Keep working. It catches up when you reconnect."
+       - **Private to you**: "Kept in your own Google Drive. Billable has no servers."
+     - Actions:
+       - primary **Sign in with Google and sync**
+       - secondary **I already use Billable on another device**
+       - text link **Use on this device only**
+2. **Restore on a new device** (after "I already use Billable…" and Google sign-in).
+   - "Welcome back" and "We found your Billable data in Google Drive."
+   - Counts for clients, time entries and invoices.
+   - A **Your devices** list (name, platform icon, "Last synced …", and an Active chip for any device seen in the last 10 minutes).
+   - The note "This device will join your sync. Receipt images download when you open them."
+   - **Back** and **Restore to this device**.
+   - If Drive holds no Billable data: say so, and offer "Start fresh and sync" instead.
+3. **Guided tour.** Five steps, each a coach mark with a spotlight on the element it explains, "Step N of 5", progress bars, Back / Next, and Skip tour:
+   1. Settings → business details
+   2. Clients
+   3. Track
+   4. Invoices
+   5. Sync status badge: "Pick up where you left off". Final buttons are **Finish** and **Turn on sync**; Turn on sync is hidden when sync is already on.
+4. **Getting-started checklist** (Track screen, right column, dismissible with ×).
+   - A blue **Sync desktop and web** banner with **Turn on sync**, shown only while sync is off.
+   - "Get set up", "N of 5 done", and a green progress bar.
+   - Items:
+     - Add your business details
+     - Add a client
+     - Log your first hours (highlighted next step with **Start**)
+     - Generate your first invoice
+     - Turn on Google Drive sync
+5. **Sidebar sync badge** (bottom of the rail), with four states:
+   - **Synced · Ns ago** (green)
+   - **Syncing…**
+   - **Offline**
+   - **This device only** (grey, sync off)
+
+   It replaces or extends the Phase 7 nav dot, and clicking it opens Settings → Sync.
+
+## Data and rules
+- **State:** new local-only doc `local/onboarding` = `{ welcomeSeen, tourStep|null, tourDone, checklistDismissed, completedAt }`. It lives under `local/`, so it never syncs: every new device gets its own welcome. Add `DOCS.onboarding` in `src/lib/schema.js`.
+- **When the welcome shows:** on launch when `welcomeSeen` is false and the device has no synced data and sync is off. A device that already has data (existing users upgrading) skips the welcome, gets `welcomeSeen = true`, and gets no checklist if all items are already done.
+- **Checklist ticks come from real data, not clicks:**
+  - business details = `settings/main` has a business name
+  - client = at least 1 client
+  - hours = at least 1 entry
+  - invoice = at least 1 invoice
+  - sync = sync enabled
+
+  The checklist recomputes on every store change, so items synced from another device tick too. It hides itself when all 5 are done or when dismissed.
+- **Sign in with Google and sync:** runs the existing Phase 7 sign-in and `connect`. On a device with data, the existing Merge / Replace dialog still decides. After it, start the tour if the box is ticked or this is a first run.
+- **Restore preview:** a new read-only engine call, `previewRemote()`, returns `{ counts: {clients, entries, invoices}, devices: [{name, platform, lastSeen}] }` from the latest snapshot plus newer op batches and the `device-*.json` files, without applying anything. **Restore to this device** then calls `connect({ mode: 'replace' })`, which is safe because this device is empty.
+- **Use on this device only:** sets `welcomeSeen`, starts the tour, and shows the sync banner in the checklist.
+- **Replay tour:** a button in Settings resets `tourStep` to 1.
+- **Accessibility:**
+  - Dialogs use `role="dialog"`, focus trap, Esc = Skip / close, and return focus afterwards.
+  - The spotlight never blocks keyboard navigation of the coach mark.
+  - Respect `prefers-reduced-motion`.
+  - Text contrast is at least 4.5:1.
+  - Touch targets are at least 44 px.
+- **No new network calls and no CSP change.** The Google button reuses the existing sign-in path (desktop IPC / web GIS).
+
+## Steps (BuildItNow: unit tests per feature, cumulative integration after each)
+1. **Onboarding state.** `local/onboarding` doc, schema constant, and the pure `onboardingModel.js`: `shouldShowWelcome`, `checklistItems(store)`, `nextTourStep`, `badgeState(syncStatus)`.
+2. **Sidebar sync badge.** The four states, wired to the engine's `onStatus`. Clicking it opens Settings → Sync.
+3. **Welcome popup.** Markup and styles from the canvas, the three actions, and the first-run detection, including skipping it for existing users.
+4. **Restore flow.** The engine's `previewRemote()` (tested against the fake Drive) and the Restore screen (counts, devices, empty-Drive case, Back), plus Replace on confirm.
+5. **Guided tour.** A coach-mark component with spotlight (positioned from the target's bounding box, repositioned on resize), the 5 steps, Skip, Back / Next, Finish / Turn on sync, and Replay tour in Settings.
+6. **Checklist.** The data-driven items, progress, Start links, the sync banner, dismiss, and live updates when synced data arrives.
+7. **Polish and verification.**
+   - Dark theme, keyboard-only pass, reduced motion.
+   - Rebuild the desktop app.
+   - Manual run on the real account: fresh browser profile → welcome → sign in → tour. Then a second fresh profile → "I already use Billable" → restore preview → restore.
+
+## Verification
+- **Unit tests:** the model functions (every welcome and checklist rule, including existing-user upgrade and synced-in ticks), `previewRemote` (counts match after compaction, no writes made), badge states, and the tour step order and skip.
+- **Integration tests (jsdom):**
+  - first launch → welcome → "this device only" → tour → checklist ticks as data is added
+  - existing data → no welcome
+  - two simulated devices: restore on device B shows A's counts, and after Restore B equals A
+- **Earlier suites stay green** (Phase 7 total: 759 tests). Run `npm run build` and the desktop smoke test.
+
+## Out of scope
+- Hosting the web app. The tour says "open Billable on the web" without a link until a public address exists; that address must then be added as an authorized JavaScript origin on the Google web client.
+- Mobile layouts for the native apps.
