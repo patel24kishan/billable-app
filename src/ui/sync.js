@@ -353,6 +353,18 @@ export function openSyncSettings(){
   card.focus({ preventScroll:true });
 }
 
+/**
+ * "Turn on sync" outside the card (tour, checklist): opens the card, then does
+ * what its button would do. The sign-in starts synchronously (web popup rule).
+ */
+export function turnOnSyncFromLink(){
+  openSyncSettings();
+  var r=rt();
+  if(!r || !r.info.configured || r.info.phase!=='idle') return Promise.resolve(); // the card says why
+  if(!r.info.signedIn) return signIn();
+  return r.control.isSyncEnabled() ? Promise.resolve() : turnOnSync();
+}
+
 export function bind(){
   $('#navSyncBtn').addEventListener('click', openSyncSettings);
   $('#syncBadge').addEventListener('click', openSyncSettings);

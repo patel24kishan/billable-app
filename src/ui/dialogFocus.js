@@ -8,9 +8,10 @@
 //   onEscape      called on Esc; without it Esc does nothing
 //   returnFocus   element (or a function returning one) to focus on close;
 //                 default: what had the focus when the dialog opened
+//   inert         false: `.app` stays as it is (the tour, which points at it)
 //
 // Tab and Shift+Tab stay inside the topmost open dialog, and `.app` is inert
-// while at least one is open. There is no focusin listener on purpose: the
+// while at least one is open (unless opened with inert:false). There is no focusin listener on purpose: the
 // older modals (confirm, first sync) can take the focus and handle their own keys.
 import { $ } from './dom.js';
 
@@ -84,7 +85,7 @@ function restoreFocus(target){
 export function openDialog(el, opts){
   var o=opts || {};
   var opener=document.activeElement;
-  var releaseInert=holdInert();
+  var releaseInert=o.inert===false ? function(){} : holdInert();
   var self={ el:el };
   var closed=false;
 

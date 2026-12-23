@@ -313,3 +313,32 @@ tr.dup-row td{background:var(--warn-soft);}
   .restore-overlay{animation:none;} /* the backdrop is already there */
   .restore-actions .btn-primary[aria-busy="true"] svg{animation:sync-spin 1.2s linear infinite;}
 }
+/* Phase 8: guided tour. Under the toast (50) and every modal. */
+.tour{--tour-scrim:rgba(10,12,18,.58); --tour-ring:#7C93FF; position:fixed; inset:0; z-index:45; overflow:hidden;}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .tour{--tour-scrim:rgba(4,5,9,.7); --tour-ring:#98ABFF;} }
+:root[data-theme="dark"] .tour{--tour-scrim:rgba(4,5,9,.7); --tour-ring:#98ABFF;}
+/* the ring and the dimming are both shadows, so the target itself stays clear */
+.tour-spot{position:absolute; box-shadow:0 0 0 2px var(--tour-ring), 0 0 0 9999px var(--tour-scrim);}
+.tour-mark{position:absolute; width:400px; max-width:calc(100% - 24px); max-height:calc(100% - 24px); overflow:auto; padding:14px 20px 20px; background:var(--surface); border:1px solid var(--border); border-radius:16px; box-shadow:0 24px 64px -16px rgba(5,8,18,.55);}
+.tour-mark:focus,#tourTitle:focus{outline:none;}
+.tour-head{display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px;}
+.tour-step{font-size:13px; font-weight:600; color:var(--text-muted);}
+.tour-skip{margin-right:-12px; padding:0 12px; background:transparent; color:var(--accent-strong); font-size:13px;}
+.tour-mark h2{margin:2px 0 6px; font-size:21px; font-weight:600; line-height:27px;}
+.tour-mark p{margin:0; font-size:14.5px; line-height:22px; color:var(--text-muted); text-wrap:pretty;}
+.tour-progress{display:flex; gap:6px; margin:16px 0;}
+.tour-progress span{flex:1; height:4px; border-radius:2px; background:var(--border);}
+.tour-progress .on{background:var(--accent);}
+.tour-actions{display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px;}
+#tourBackBtn{margin-right:auto;}
+/* half of a square, turned so that its tip points at the target; it covers the mark's border */
+.tour-caret{position:absolute; width:16px; height:16px; margin:-8px 0 0 -8px; background:var(--surface); border:1px solid var(--border); clip-path:polygon(0 0,100% 0,0 100%); pointer-events:none;}
+.tour-caret[data-side="below"]{transform:translateY(1px) rotate(45deg);}
+.tour-caret[data-side="above"]{transform:translateY(-1px) rotate(225deg);}
+.tour-caret[data-side="right"]{transform:translateX(1px) rotate(-45deg);}
+@media (max-width:720px){ .tour-actions .btn{padding:11px 14px;} } /* one row on a small phone */
+/* where a target stops when it is scrolled to the top */
+#bizCard,#clientFormCard,#timerCard,#invGenerateCard,#syncBadge{scroll-margin-top:24px;}
+@media (prefers-reduced-motion: no-preference){
+  .tour{animation:welcome-fade .18s ease-out;}
+}

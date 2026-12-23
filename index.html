@@ -44,7 +44,7 @@
         <button class="link" onclick="goToView('settings')">Open Settings →</button>
       </div>
 
-      <div class="card">
+      <div class="card" id="timerCard">
         <div id="timerIdle">
           <div class="grid-2">
             <div class="field">
@@ -140,7 +140,7 @@
     <!-- CLIENTS -->
     <section id="view-clients" class="view">
       <div class="view-head"><div><h1>Clients</h1><div class="view-sub">Who you bill, and where their invoice goes.</div></div></div>
-      <div class="card">
+      <div class="card" id="clientFormCard">
         <div class="card-title" id="clientFormTitle">Add a client</div>
         <form id="clientForm">
           <input type="hidden" id="clientId">
@@ -167,7 +167,7 @@
       <div class="view-head"><div><h1>Invoices</h1><div class="view-sub">Turn a month of tracked time into a PDF.</div></div></div>
       <div id="invDupBanner" class="banner banner-warn" role="status" hidden></div>
 
-      <div class="card">
+      <div class="card" id="invGenerateCard">
         <div class="card-title">Generate an invoice</div>
         <div class="grid-2">
           <div class="field"><label for="invClient">Client</label><select id="invClient"></select></div>
@@ -244,7 +244,7 @@
         </div>
         <div class="view-sub" id="taxPreview" style="margin-top:2px;"></div>
       </div>
-      <div class="card">
+      <div class="card" id="bizCard">
         <div class="card-title">Your business details</div>
         <div class="card-sub">Shown as the "from" on every invoice PDF.</div>
         <div class="field"><label for="setBizName">Name / business name</label><input type="text" id="setBizName" placeholder="Jordan Lee — Freelance Design"></div>
@@ -297,6 +297,11 @@
             <button class="btn btn-ghost" type="button" id="syncSignOutBtn">Sign out</button>
           </div>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Guided tour</div>
+        <div class="card-sub">Five short steps through the main screens.</div>
+        <button class="btn btn-ghost" type="button" id="replayTourBtn">Replay tour</button>
       </div>
     </section>
   </main>
@@ -409,6 +414,27 @@
     </div>
     <span class="sr-only" id="restoreEmptyStatus" role="status"></span>
   </div>
+</div>
+
+<!-- Phase 8: guided tour, src/ui/tour.js. #tour is the scrim that keeps clicks off the page. -->
+<div id="tour" class="tour" hidden>
+  <div class="tour-spot" id="tourSpot"></div>
+  <div class="tour-mark" id="tourDialog" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourBody" tabindex="-1">
+    <div class="tour-head">
+      <span class="tour-step" id="tourStepText"></span>
+      <button class="btn tour-skip" type="button" id="tourSkipBtn">Skip tour</button>
+    </div>
+    <h2 id="tourTitle" tabindex="-1" aria-describedby="tourStepText tourBody"></h2>
+    <p id="tourBody"></p>
+    <div class="tour-progress" id="tourProgress" aria-hidden="true"></div>
+    <div class="tour-actions">
+      <button class="btn btn-ghost" type="button" id="tourBackBtn">Back</button>
+      <button class="btn btn-primary" type="button" id="tourNextBtn">Next</button>
+      <button class="btn btn-ghost" type="button" id="tourFinishBtn">Finish</button>
+      <button class="btn btn-primary" type="button" id="tourSyncBtn">Turn on sync</button>
+    </div>
+  </div>
+  <div class="tour-caret" id="tourCaret"></div>
 </div>
 
 <div id="editEntryModal" class="modal-overlay" hidden>

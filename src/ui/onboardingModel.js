@@ -93,6 +93,48 @@ export function nextTourStep(step, action) {
   return { step: s, done: false };
 }
 
+var MARK_GAP = 22;    // target to coach mark: the spotlight ring and the caret fit in between
+var MARK_MARGIN = 12; // coach mark to the edge of the viewport
+var CARET_INSET = 28; // the caret stays clear of the rounded corners
+
+function clamp(n, min, max) { return Math.max(min, Math.min(n, max)); }
+
+/**
+ * Where the tour's coach mark goes. opts: { target: a DOMRect, mark: { width,
+ * height }, viewport: { width, height }, side: 'right' = try that side first }.
+ * Tries below, above, then right; when none has the room it covers a part of the
+ * target. Always inside the viewport.
+ * returns { side, left, top, fits, caret }; side is where the mark is, caret
+ * { left, top } is the point on its edge facing the target (null: target off screen)
+ */
+export function placeCoachMark(opts) {
+  var t = opts.target, m = opts.mark, v = opts.viewport;
+  var room = {
+    below: t.bottom + MARK_GAP + m.height + MARK_MARGIN <= v.height,
+    above: t.top - MARK_GAP - m.height - MARK_MARGIN >= 0,
+    right: t.right + MARK_GAP + m.width + MARK_MARGIN <= v.width
+  };
+  var order = opts.side === 'right' ? ['right', 'below', 'above'] : ['below', 'above', 'right'];
+  var side = order.filter(function(s){ return room[s]; })[0];
+  var fits = !!side;
+  // Covering its lower part keeps the heading of the target readable.
+  if (!side) side = t.top >= v.height / 2 ? 'above' : 'below';
+
+  var midX = (t.left + t.right) / 2, midY = (t.top + t.bottom) / 2;
+  var left = side === 'right' ? t.right + MARK_GAP : midX - m.width / 2;
+  var top = side === 'right' ? midY - m.height / 2 : side === 'below' ? t.bottom + MARK_GAP : t.top - MARK_GAP - m.height;
+  left = clamp(left, MARK_MARGIN, Math.max(MARK_MARGIN, v.width - MARK_MARGIN - m.width));
+  top = clamp(top, MARK_MARGIN, Math.max(MARK_MARGIN, v.height - MARK_MARGIN - m.height));
+
+  var caret = null;
+  if (t.bottom > 0 && t.top < v.height && t.right > 0 && t.left < v.width) {
+    caret = side === 'right'
+      ? { left: left, top: clamp(midY, top + CARET_INSET, top + m.height - CARET_INSET) }
+      : { left: clamp(midX, left + CARET_INSET, left + m.width - CARET_INSET), top: side === 'below' ? top : top + m.height };
+  }
+  return { side: side, left: left, top: top, fits: fits, caret: caret };
+}
+
 /**
  * The compact sync badge. input: exactly the input of syncStatusView.
  * returns { state, label, detail }

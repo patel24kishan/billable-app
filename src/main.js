@@ -15,6 +15,7 @@ import * as invoicesUi from './ui/invoices.js';
 import * as settingsUi from './ui/settings.js';
 import * as syncUi from './ui/sync.js';
 import * as onboardingUi from './ui/onboarding.js';
+import * as tourUi from './ui/tour.js';
 
 // Listeners and initial field values are attached before the store opens, even if it fails to open.
 bindNav();
@@ -25,6 +26,7 @@ invoicesUi.bind();
 settingsUi.bind();
 syncUi.bind();
 onboardingUi.bind();
+tourUi.bind();
 
 async function boot(){
   try{
@@ -57,6 +59,7 @@ async function boot(){
   // First launch (Phase 8): local reads only, never rejects. Awaited so the welcome is
   // up (or ruled out) before the user can act.
   await onboardingUi.init(state.store);
+  tourUi.init();
 }
 
 export const appReady = boot();
